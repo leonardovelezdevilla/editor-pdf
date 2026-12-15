@@ -29,7 +29,10 @@ export interface ObjForma extends ObjBase { tipo: 'forma'; forma: 'rect' | 'elip
 export interface ObjNota extends ObjBase { tipo: 'nota'; texto: string; color: string }
 export interface ObjTapar extends ObjBase { tipo: 'tapar'; color: string }
 
-export type Obj = ObjTexto | ObjImagen | ObjTinta | ObjMarca | ObjForma | ObjNota | ObjTapar;
+/* sello («APROBADO» y fecha) dibujado sobre una caja w0×h0 que se escala a w×h */
+export interface ObjSello extends ObjBase { tipo: 'sello'; texto: string; sub: string; color: string; w0: number; h0: number }
+
+export type Obj = ObjTexto | ObjImagen | ObjTinta | ObjMarca | ObjForma | ObjNota | ObjTapar | ObjSello;
 export type TipoObj = Obj['tipo'];
 
 /* Zonas del contenido original que se eliminan de verdad al exportar (redacción con MuPDF). */
@@ -60,7 +63,7 @@ export interface Documento {
 
 export type Herramienta =
   | 'seleccionar' | 'editar' | 'texto' | 'imagen' | 'resaltar' | 'subrayar' | 'tachar'
-  | 'dibujar' | 'rect' | 'elipse' | 'linea' | 'flecha' | 'nota' | 'tapar' | 'censurar' | 'firma';
+  | 'dibujar' | 'rect' | 'elipse' | 'linea' | 'flecha' | 'nota' | 'tapar' | 'censurar' | 'firma' | 'marcar';
 
 export const ESTILO_TEXTO: EstiloTexto = { fuente: 'sans', tam: 14, color: '#1a1a1a', negrita: false, cursiva: false, alinear: 'left' };
 

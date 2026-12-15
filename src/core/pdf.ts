@@ -10,8 +10,9 @@ import { fuenteParecida, nombreLegible, type DatosFuente } from './fuentes';
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 const RECURSOS = new URL('./pdfjs/', document.baseURI).href;
 
-/** cifrado: el PDF sigue cifrado (pdf-lib no lo puede reescribir hasta descifrarlo). */
-export interface ArchivoPdf { id: string; nombre: string; bytes: Uint8Array; pdf: PDFDocumentProxy; tieneFormulario: boolean; cifrado: boolean; cerrar: () => void }
+/** confidencial: se abrió con contraseña, no se guarda copia sin proteger en el navegador.
+    cifrado: el PDF sigue cifrado (pdf-lib no lo puede reescribir hasta descifrarlo). */
+export interface ArchivoPdf { id: string; nombre: string; bytes: Uint8Array; pdf: PDFDocumentProxy; tieneFormulario: boolean; cifrado: boolean; confidencial: boolean; cerrar: () => void }
 const archivos = new Map<string, ArchivoPdf>();
 export const archivo = (id: string) => archivos.get(id)!;
 export const todosLosArchivos = () => archivos;
@@ -43,7 +44,7 @@ export async function abrirPdf(bytes: Uint8Array, nombre: string, contrasena?: s
   }
   let tieneFormulario = false;
   try { const campos = await pdf.getFieldObjects(); tieneFormulario = !!campos && (campos instanceof Map ? campos.size : Object.keys(campos).length) > 0; } catch { /* sin formulario */ }
-  const a = { id, nombre, bytes, pdf, tieneFormulario, cifrado, cerrar: () => { tarea.destroy(); } };
+  const a = { id, nombre, bytes, pdf, tieneFormulario, cifrado, confidencial: !!contrasena, cerrar: () => { tarea.destroy(); } };
   archivos.get(id)?.cerrar();
   archivos.set(id, a);
   return { archivo: a, paginas };

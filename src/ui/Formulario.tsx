@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { paginaPdf } from '../core/pdf';
 import type { Pagina } from '../core/tipos';
-import { useEditor } from './Editor';
+import { useEditorVivo } from './Editor';
 
 interface Campo { id: string; nombre: string; tipo: 'texto' | 'casilla' | 'radio' | 'lista'; x: number; y: number; w: number; h: number; valorInicial: string | boolean; exportar?: string; opciones?: { v: string; t: string }[]; multilinea?: boolean; soloLectura?: boolean; tam: number }
 
@@ -26,11 +26,11 @@ function camposDe(p: Pagina): Promise<Campo[]> {
   return cache.get(k)!;
 }
 
-export function CamposFormulario({ p, zoom }: { p: Pagina; zoom: number }) {
-  const { doc, despachar } = useEditor();
+export function CamposFormulario({ p, zoom, formulario }: { p: Pagina; zoom: number; formulario: Record<string, string | boolean> }) {
+  const { despachar } = useEditorVivo();
   const [campos, setCampos] = useState<Campo[]>([]);
   useEffect(() => { camposDe(p).then(setCampos); }, [p]);
-  const valor = (c: Campo) => (c.nombre in doc.formulario ? doc.formulario[c.nombre] : c.valorInicial);
+  const valor = (c: Campo) => (c.nombre in formulario ? formulario[c.nombre] : c.valorInicial);
   const poner = (c: Campo, v: string | boolean) => { if (v !== valor(c)) despachar({ t: 'formulario', nombre: c.nombre, valor: v }); };
 
   return <>{campos.map(c => {

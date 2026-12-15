@@ -2,6 +2,7 @@
 /* Motor avanzado (MuPDF en WebAssembly) en un Web Worker: borrado real de texto e imágenes,
    vista previa exacta, extracción de imágenes originales, compresión y contraseñas. */
 import type * as M from 'mupdf';
+import { quitarImagen } from './quitar-imagen';
 
 // Carga dinámica: si un filtro bloquea el WASM, el worker avisa del fallo en vez de romperse.
 let mupdf: typeof M;
@@ -20,10 +21,34 @@ function abrir(id: string, clave?: string): M.PDFDocument {
   return pdf;
 }
 
-function redactar(pagina: M.PDFPage, zonas: Zona[]) {
+/* Imagen tal como se ve en la página: aplica su giro o espejo y su máscara de transparencia. */
+function imagenVista(img: M.Image, m: M.Matrix, w: number, h: number): Uint8Array {
+  const mascara = img.getMask();
+  const recta = Math.abs(m[1]) < 0.01 && Math.abs(m[2]) < 0.01 && m[0] > 0 && m[3] > 0;
+  if (recta && !mascara) { const px = img.toPixmap(); const png = px.asPNG(); px.destroy(); return png; }
+  const densidad = Math.max(img.getWidth() / Math.hypot(m[0], m[1]), img.getHeight() / Math.hypot(m[2], m[3]));
+  const k = Math.min(densidad, 4000 / Math.max(w, h)), W = Math.max(1, Math.round(w * k)), H = Math.max(1, Math.round(h * k));
+  const x = Math.min(0, m[0]) + Math.min(0, m[2]) + m[4], y = Math.min(0, m[1]) + Math.min(0, m[3]) + m[5];
+  const ctm: M.Matrix = [m[0] * W / w, m[1] * H / h, m[2] * W / w, m[3] * H / h, (m[4] - x) * W / w, (m[5] - y) * H / h];
+  const px = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, W, H], true); px.clear();
+  const dev = new mupdf.DrawDevice(mupdf.Matrix.identity, px);
+  if (mascara) dev.clipImageMask(mascara, ctm);
+  if (img.getImageMask()) dev.fillImageMask(img, ctm, mupdf.ColorSpace.DeviceGray, [0], 1); else dev.fillImage(img, ctm, 1);
+  if (mascara) dev.popClip();
+  dev.close(); dev.destroy();
+  const png = px.asPNG(); px.destroy(); return png;
+}
+
+function redactar(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]) {
+  // Imágenes: primero se quita exactamente la pedida (la zona viene con 0,5 pt de margen por lado).
+  zonas = zonas.filter(z => {
+    if (z.que !== 'imagen') return true;
+    try { return !quitarImagen(doc, pagina, { x: z.x - 0.5, y: z.y - 0.5, w: z.w + 1, h: z.h + 1 }); } catch { return true; }
+  });
   const pasos: [Zona['que'], boolean, number, number, number][] = [
     ['texto', false, mupdf.PDFPage.REDACT_IMAGE_NONE, mupdf.PDFPage.REDACT_LINE_ART_NONE, mupdf.PDFPage.REDACT_TEXT_REMOVE],
-    ['imagen', false, mupdf.PDFPage.REDACT_IMAGE_REMOVE, mupdf.PDFPage.REDACT_LINE_ART_NONE, mupdf.PDFPage.REDACT_TEXT_NONE],
+    // Si no se pudo aislar (imagen dentro de un grupo), se borran solo sus píxeles para no llevarse un fondo.
+    ['imagen', false, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_NONE, mupdf.PDFPage.REDACT_TEXT_NONE],
     ['todo', true, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, mupdf.PDFPage.REDACT_TEXT_REMOVE]
   ];
   for (const [que, negro, img, lin, txt] of pasos) {
@@ -49,10 +74,10 @@ function atender(p: Pedido): unknown {
       const doc = abrir(p.id); const pag = doc.loadPage(p.indice);
       const res: ImagenOriginal[] = [];
       pag.toStructuredText('preserve-images').walk({
-        onImageBlock(b, _m, img) {
+        onImageBlock(b, m, img) {
           const w = b[2] - b[0], h = b[3] - b[1];
           if (w < 8 || h < 8) return;
-          try { const px = img.toPixmap(); res.push({ x: b[0], y: b[1], w, h, png: px.asPNG(), ancho: img.getWidth(), alto: img.getHeight() }); px.destroy(); } catch { /* imagen no decodificable */ }
+          try { res.push({ x: b[0], y: b[1], w, h, png: imagenVista(img, m, w, h), ancho: img.getWidth(), alto: img.getHeight() }); } catch { /* imagen no decodificable */ }
         }
       });
       pag.destroy(); doc.destroy();
@@ -60,14 +85,14 @@ function atender(p: Pedido): unknown {
     }
     case 'previa': {
       const doc = abrir(p.id); const pag = doc.loadPage(p.indice);
-      redactar(pag, p.zonas);
+      redactar(doc, pag, p.zonas);
       const px = pag.toPixmap(mupdf.Matrix.scale(p.escala, p.escala), mupdf.ColorSpace.DeviceRGB, false, true);
       const png = px.asPNG(); px.destroy(); pag.destroy(); doc.destroy();
       return png;
     }
     case 'redactar': {
       const doc = abrir(p.id);
-      for (const [i, zs] of Object.entries(p.zonas)) { const pag = doc.loadPage(+i); redactar(pag, zs); pag.destroy(); }
+      for (const [i, zs] of Object.entries(p.zonas)) { const pag = doc.loadPage(+i); redactar(doc, pag, zs); pag.destroy(); }
       const out = doc.saveToBuffer('garbage=compact,compress=yes').asUint8Array().slice(); doc.destroy();
       return out;
     }

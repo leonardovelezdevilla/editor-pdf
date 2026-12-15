@@ -231,10 +231,10 @@ function HerramientasDialogo() {
 /* ---------------- Ayuda ---------------- */
 function AyudaDialogo() {
   const filas: [string, string][] = [['Ctrl + O', 'Abrir PDF'], ['Ctrl + S', 'Guardar PDF'], ['Ctrl + P', 'Imprimir'], ['Ctrl + Z / Ctrl + Y', 'Deshacer / rehacer'], ['Ctrl + F', 'Buscar'], ['Ctrl + rueda, Ctrl + / −', 'Acercar o alejar'], ['Ctrl + 0', 'Ajustar al ancho'],
-    ['V · E · T · I', 'Seleccionar · Editar · Texto · Imagen'], ['H · D · R · N', 'Resaltar · Dibujar · Formas · Nota'], ['Supr', 'Eliminar lo seleccionado'], ['Flechas (Mayús)', 'Mover 1 pt (10 pt)'], ['Ctrl + D', 'Duplicar'], ['Ctrl + V', 'Pegar una imagen copiada'], ['Esc', 'Terminar o cancelar']];
+    ['V · E · T · I', 'Seleccionar · Editar · Texto · Imagen'], ['H · D · R · N · M', 'Resaltar · Dibujar · Formas · Nota · Rellenar'], ['Supr', 'Eliminar lo seleccionado'], ['Flechas (Mayús)', 'Mover 1 pt (10 pt)'], ['Ctrl + D', 'Duplicar'], ['Ctrl + C / X / V', 'Copiar, cortar y pegar (también en otra página o una imagen)'], ['Clic derecho', 'Menú de acciones'], ['Esc', 'Terminar o cancelar']];
   return (
     <Dialogo titulo="Ayuda y atajos" ancho={560}>
-      <p>Abre un PDF, elige una herramienta a la izquierda y trabaja sobre la página. Pulsa <strong>Guardar PDF</strong> cuando termines. Nada se sube a internet: todo se hace en este navegador, y se guarda una copia local por si cierras la pestaña.</p>
+      <p>Abre un PDF, elige una herramienta a la izquierda y trabaja sobre la página. Pulsa <strong>Guardar PDF</strong> cuando termines. Nada se sube a internet: todo se hace en este navegador, y mientras trabajas queda una copia en este equipo por si cierras la pestaña; se borra al guardar. Los PDF con contraseña y los que tienen datos borrados no dejan copia.</p>
       <table className="tabla-atajos"><tbody>{filas.map(([k, v]) => <tr key={k}><td><kbd>{k}</kbd></td><td>{v}</td></tr>)}</tbody></table>
     </Dialogo>
   );

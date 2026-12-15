@@ -9,6 +9,7 @@ export type Accion =
   | { t: 'agregar'; objs: Obj[]; quitar?: Quitar[] }
   | { t: 'cambiar'; id: string; cambios: Partial<Obj>; sinHistorial?: boolean }
   | { t: 'borrar'; ids: string[] }
+  | { t: 'orden'; ids: string[]; a: 'frente' | 'fondo' }
   | { t: 'quitar'; zonas: Quitar[] }
   | { t: 'paginas'; paginas: Pagina[]; objetos?: Obj[]; quitar?: Quitar[] }
   | { t: 'formulario'; nombre: string; valor: string | boolean }
@@ -40,6 +41,11 @@ export function reductor(e: Estado, a: Accion): Estado {
     case 'borrar': {
       const ids = new Set(a.ids);
       return conHistorial(e, { ...d, objetos: d.objetos.filter(o => !ids.has(o.id)) });
+    }
+    case 'orden': {
+      const ids = new Set(a.ids), esos = d.objetos.filter(o => ids.has(o.id)), resto = d.objetos.filter(o => !ids.has(o.id));
+      const objetos = a.a === 'frente' ? [...resto, ...esos] : [...esos, ...resto];
+      return esos.length && objetos.some((o, i) => o !== d.objetos[i]) ? conHistorial(e, { ...d, objetos }) : e;
     }
     case 'quitar': return conHistorial(e, { ...d, quitar: [...d.quitar, ...a.zonas] });
     case 'paginas': {

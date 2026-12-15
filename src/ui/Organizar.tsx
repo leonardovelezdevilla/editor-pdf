@@ -1,12 +1,14 @@
 /* Organizar páginas: reordenar arrastrando, girar, duplicar, eliminar, insertar, unir, extraer y dividir. */
 import { useState } from 'react';
 import { useEditor } from './Editor';
+import { usePorPagina } from './porPagina';
 import { Icono } from './Icono';
 import { Miniatura } from './Paneles';
 import { nuevoId, type Pagina } from '../core/tipos';
 
 export function Organizar() {
   const ed = useEditor();
+  const objsDe = usePorPagina(ed.doc.objetos), zonasDe = usePorPagina(ed.doc.quitar);
   const { doc } = ed;
   const [sel, setSel] = useState<string[]>([]);
   const [arrastrando, setArrastrando] = useState<string | null>(null);
@@ -93,7 +95,7 @@ export function Organizar() {
             onDragEnd={() => { setArrastrando(null); setDestino(null); }}
             onDrop={e => { e.preventDefault(); e.stopPropagation(); if (arrastrando) mover(arrastrando, i); setArrastrando(null); setDestino(null); }}>
             <button className="tarjeta-hoja" aria-pressed={sel.includes(p.id)} aria-label={`Página ${i + 1}${sel.includes(p.id) ? ', seleccionada' : ''}`} onClick={e => alternar(p.id, e)} onDoubleClick={() => ed.irAPagina(i)}>
-              <Miniatura p={p} ancho={150} />
+              <Miniatura p={p} ancho={150} objetos={objsDe(p.id)} zonas={zonasDe(p.id)} />
               {sel.includes(p.id) && <span className="check"><Icono n="check" peque /></span>}
             </button>
             <span className="num">{i + 1}</span>

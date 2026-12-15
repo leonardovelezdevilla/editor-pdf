@@ -3,10 +3,13 @@ import { EditorProvider, useEditor } from './ui/Editor';
 import { Cabecera, Riel, Miniaturas, Propiedades, Lienzo, ajustarAncho } from './ui/Paneles';
 import { Organizar } from './ui/Organizar';
 import { Dialogos } from './ui/Dialogos';
+import { MenuContextual } from './ui/Menu';
 import { Icono } from './ui/Icono';
 import type { Herramienta } from './core/tipos';
 
-const TECLAS: Record<string, Herramienta> = { v: 'seleccionar', e: 'editar', t: 'texto', h: 'resaltar', d: 'dibujar', r: 'rect', n: 'nota' };
+const TECLAS: Record<string, Herramienta> = { v: 'seleccionar', e: 'editar', t: 'texto', h: 'resaltar', d: 'dibujar', r: 'rect', n: 'nota', m: 'marcar' };
+
+const TIPO_COPIA = 'application/x-editor-pdf';
 
 function Atajos() {
   const ed = useEditor();
@@ -33,6 +36,11 @@ function Atajos() {
       if (e.key === 'Escape' && ed.cuentagotas) { ed.setCuentagotas(null); return; }
       if (e.key === 'Escape' && ed.sello) { ed.setSello(null); ed.setHerramienta('seleccionar'); return; }
       if (e.key === 'Escape') { ed.seleccionar([]); ed.setEditando(null); ed.setHerramienta('seleccionar'); return; }
+      if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+        const el = ed.seleccion.length && document.querySelector(`.lienzo [data-obj="${ed.seleccion[0]}"]`); if (!el) return;
+        e.preventDefault(); const r = el.getBoundingClientRect(), o = ed.doc.objetos.find(x => x.id === ed.seleccion[0])!;
+        ed.setMenu({ cx: r.left + r.width / 2, cy: r.top + r.height / 2, donde: { pagina: o.pagina, x: o.x + 12, y: o.y + 12 } }); return;
+      }
       if (e.key === 'Enter' && ed.seleccion.length === 1) { const o = ed.doc.objetos.find(x => x.id === ed.seleccion[0]); if (o?.tipo === 'texto') { e.preventDefault(); ed.setEditando(o.id); } return; }
       if (e.key.startsWith('Arrow') && ed.seleccion.length) {
         e.preventDefault(); const paso = e.shiftKey ? 10 : 1;
@@ -47,11 +55,26 @@ function Atajos() {
     };
     const pegar = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement; if (t.isContentEditable || /^(INPUT|TEXTAREA)$/.test(t.tagName) || !ed.doc.paginas.length || document.querySelector('dialog[open]') || ed.vista !== 'documento') return;
+      // Lo último copiado manda: una imagen copiada después, en otra aplicación, se pega como imagen.
+      if (ed.hayCopiados && (e.clipboardData?.getData(TIPO_COPIA) === 'si' || !e.clipboardData?.files.length)) { e.preventDefault(); ed.pegar(); return; }
       const f = [...(e.clipboardData?.files ?? [])].find(x => x.type.startsWith('image/'));
       if (f) { e.preventDefault(); ed.insertarImagen(f); }
     };
+    const copiar = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.isContentEditable || /^(INPUT|TEXTAREA)$/.test(t.tagName) || document.querySelector('dialog[open]') || ed.vista !== 'documento' || getSelection()?.toString()) return;
+      if (!ed.copiar()) return;
+      e.preventDefault(); e.clipboardData?.setData(TIPO_COPIA, 'si');
+      const texto = ed.doc.objetos.flatMap(o => (o.tipo === 'texto' && ed.seleccion.includes(o.id) ? [o.texto] : [])).join('\n');
+      if (texto) e.clipboardData?.setData('text/plain', texto);
+      if (e.type === 'cut') ed.borrarSeleccion();
+    };
+    // Chrome solo permite copiar sin texto seleccionado si se avisa aquí.
+    const antes = (e: Event) => { if (ed.seleccion.length) e.preventDefault(); };
+    window.addEventListener('beforecopy', antes); window.addEventListener('beforecut', antes);
+    window.addEventListener('copy', copiar); window.addEventListener('cut', copiar);
     window.addEventListener('keydown', f); window.addEventListener('paste', pegar);
-    return () => { window.removeEventListener('keydown', f); window.removeEventListener('paste', pegar); };
+    return () => { window.removeEventListener('beforecopy', antes); window.removeEventListener('beforecut', antes); window.removeEventListener('copy', copiar); window.removeEventListener('cut', copiar); window.removeEventListener('keydown', f); window.removeEventListener('paste', pegar); };
   }, [ed]);
   return null;
 }
@@ -87,7 +110,7 @@ function Interfaz() {
         {ed.vista === 'paginas' && hay ? <Organizar /> : <Lienzo />}
         {hay && ed.vista === 'documento' && <Propiedades />}
       </div>
-      <Avisos /><Ocupado /><Dialogos /><Atajos />
+      <Avisos /><Ocupado /><Dialogos /><MenuContextual /><Atajos />
     </div>
   );
 }

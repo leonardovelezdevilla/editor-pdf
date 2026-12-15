@@ -1,12 +1,14 @@
 /* Cabecera, riel de herramientas, miniaturas, propiedades y lienzo (distribución elegida: opción A). */
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { useEditor } from './Editor';
 import { Icono } from './Icono';
 import { PaginaVista, ObjetoVista } from './Pagina';
 import { paginaPdf, renderizar } from '../core/pdf';
 import { recurso, importarImagen } from '../core/recursos';
 import { estadoMotor, alCambiarMotor } from '../core/motor';
-import type { Herramienta, Obj, ObjTexto, Pagina, EstiloTexto } from '../core/tipos';
+import { SELLOS, cambiosSello, textoFecha, type FormatoFecha, type QueRelleno } from '../core/relleno';
+import { usePorPagina } from './porPagina';
+import type { Herramienta, Obj, ObjTexto, Pagina, EstiloTexto, Quitar } from '../core/tipos';
 import { nombreFuente, altoTexto } from './texto';
 import { FUENTES, GRUPOS as GRUPOS_FUENTE, defFuente, familiaCss, cargarFuente } from '../core/fuentes';
 
@@ -69,11 +71,11 @@ export function ajustarAncho(ed: ReturnType<typeof useEditor>) {
 /* ---------------- Riel de herramientas ---------------- */
 const GRUPOS: { h: Herramienta; n: string; t: string; atajo?: string; sub?: Herramienta[] }[][] = [
   [{ h: 'seleccionar', n: 'cursor', t: 'Seleccionar', atajo: 'V' }, { h: 'editar', n: 'editar', t: 'Editar texto e imágenes', atajo: 'E' }, { h: 'texto', n: 'texto', t: 'Añadir texto', atajo: 'T' }, { h: 'imagen', n: 'imagen', t: 'Añadir imagen', atajo: 'I' }],
-  [{ h: 'resaltar', n: 'resaltar', t: 'Resaltar', atajo: 'H', sub: ['resaltar', 'subrayar', 'tachar'] }, { h: 'dibujar', n: 'lapiz', t: 'Dibujar', atajo: 'D' }, { h: 'rect', n: 'forma', t: 'Formas', atajo: 'R', sub: ['rect', 'elipse', 'linea', 'flecha'] }, { h: 'nota', n: 'nota', t: 'Nota', atajo: 'N' }, { h: 'firma', n: 'firma', t: 'Firmar' }]
+  [{ h: 'resaltar', n: 'resaltar', t: 'Resaltar', atajo: 'H', sub: ['resaltar', 'subrayar', 'tachar'] }, { h: 'dibujar', n: 'lapiz', t: 'Dibujar', atajo: 'D' }, { h: 'rect', n: 'forma', t: 'Formas', atajo: 'R', sub: ['rect', 'elipse', 'linea', 'flecha'] }, { h: 'nota', n: 'nota', t: 'Nota', atajo: 'N' }, { h: 'marcar', n: 'formulario', t: 'Rellenar', atajo: 'M' }, { h: 'firma', n: 'firma', t: 'Firmar' }]
 ];
 export const NOMBRE_H: Record<Herramienta, string> = {
   seleccionar: 'Seleccionar', editar: 'Editar texto e imágenes', texto: 'Añadir texto', imagen: 'Añadir imagen', resaltar: 'Resaltar', subrayar: 'Subrayar', tachar: 'Tachar texto',
-  dibujar: 'Dibujar', rect: 'Rectángulo', elipse: 'Círculo', linea: 'Línea', flecha: 'Flecha', nota: 'Nota', tapar: 'Tapar con blanco', censurar: 'Borrar datos sensibles', firma: 'Firmar'
+  dibujar: 'Dibujar', rect: 'Rectángulo', elipse: 'Círculo', linea: 'Línea', flecha: 'Flecha', nota: 'Nota', tapar: 'Tapar con blanco', censurar: 'Borrar datos sensibles', firma: 'Firmar', marcar: 'Rellenar'
 };
 
 export function Riel() {
@@ -104,7 +106,7 @@ export function Riel() {
 
 /* ---------------- Miniaturas ---------------- */
 const nada = () => {};
-export function Miniatura({ p, ancho = 96 }: { p: Pagina; ancho?: number }) {
+export const Miniatura = memo(function Miniatura({ p, ancho = 96, objetos, zonas }: { p: Pagina; ancho?: number; objetos: Obj[]; zonas: Quitar[] }) {
   const c = useRef<HTMLCanvasElement>(null), hoja = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   useEffect(() => { if (!hoja.current) return; const io = new IntersectionObserver(([e]) => e.isIntersecting && setVisible(true), { root: hoja.current.closest('.miniaturas, .organizar'), rootMargin: '300px' }); io.observe(hoja.current); return () => io.disconnect(); }, []);
@@ -115,8 +117,6 @@ export function Miniatura({ p, ancho = 96 }: { p: Pagina; ancho?: number }) {
     paginaPdf(o.archivo, o.indice).then(pg => { if (c.current) { t = renderizar(pg, c.current, esc * (window.devicePixelRatio || 1)); t.promise.catch(() => {}); } });
     return () => t?.cancel();
   }, [visible, p.origen, esc]);
-  const { doc } = useEditor();
-  const objetos = doc.objetos.filter(o => o.pagina === p.id), zonas = doc.quitar.filter(q => q.pagina === p.id);
   const conCambios = visible && (objetos.length > 0 || zonas.length > 0);
   const girada = p.giro % 180 !== 0;
   return (
@@ -130,16 +130,17 @@ export function Miniatura({ p, ancho = 96 }: { p: Pagina; ancho?: number }) {
       </div>
     </div>
   );
-}
+});
 
 export function Miniaturas() {
   const ed = useEditor();
+  const objsDe = usePorPagina(ed.doc.objetos), zonasDe = usePorPagina(ed.doc.quitar);
   return (
     <aside className="miniaturas" aria-label="Páginas del documento">
       <h2>Páginas <span>{ed.doc.paginas.length}</span></h2>
       {ed.doc.paginas.map((p, i) => (
         <button key={p.id} className="mini" aria-current={i === ed.paginaActual} aria-label={`Ir a la página ${i + 1}`} onClick={() => ed.irAPagina(i)}>
-          <Miniatura p={p} /><span>{i + 1}</span>
+          <Miniatura p={p} objetos={objsDe(p.id)} zonas={zonasDe(p.id)} /><span>{i + 1}</span>
         </button>))}
       <button className="btn btn-borde mini-agregar" onClick={() => ed.elegirArchivos(true)}><Icono n="mas" peque />Añadir páginas</button>
     </aside>
@@ -218,6 +219,7 @@ const AYUDA: Partial<Record<Herramienta, string>> = {
   dibujar: 'Arrastra sobre la página para dibujar a mano alzada.',
   rect: 'Arrastra para dibujar la forma.', elipse: 'Arrastra para dibujar la forma.', linea: 'Arrastra de un punto a otro.', flecha: 'Arrastra desde el inicio hasta la punta.',
   nota: 'Haz clic donde quieras dejar un comentario.',
+  marcar: 'Elige qué poner y haz clic en la página. Sirve para formularios escaneados o sin campos.',
   tapar: 'Arrastra sobre lo que quieras cubrir con un rectángulo blanco. Lo de debajo no se borra.',
   censurar: 'Arrastra sobre datos sensibles. Al guardar se borran para siempre y quedan como un recuadro negro.'
 };
@@ -259,6 +261,10 @@ export function Propiedades() {
         {(o.forma === 'rect' || o.forma === 'elipse') && <Colores valor={o.relleno ?? '#ffffff'} poner={c => cambiar(o, { relleno: c })} etiqueta="Relleno" />}
         {o.relleno && <button className="btn btn-borde" onClick={() => cambiar(o, { relleno: null })}>Quitar relleno</button>}
         <Acciones /></>; break;
+      case 'sello': cont = <><h2>Sello</h2>
+        <label className="campo"><span>Texto</span><input type="text" value={o.texto} maxLength={40} onChange={e => cambiar(o, cambiosSello(o, e.target.value, o.sub))} /></label>
+        <label className="campo"><span>Segunda línea</span><input type="text" value={o.sub} maxLength={60} onChange={e => cambiar(o, cambiosSello(o, o.texto, e.target.value))} /></label>
+        <Colores valor={o.color} poner={c => cambiar(o, { color: c })} etiqueta="Color" sinBlanco /><Acciones /></>; break;
       case 'tinta': cont = <><h2>Dibujo</h2><Colores valor={o.color} poner={c => cambiar(o, { color: c })} etiqueta="Color" sinBlanco /><Grosor valor={o.grosor} poner={g => cambiar(o, { grosor: g })} /><Acciones /></>; break;
       case 'marca': cont = <><h2>{NOMBRE_H[o.modo]}</h2><Colores valor={o.color} poner={c => cambiar(o, { color: c })} etiqueta="Color" paleta={o.modo === 'resaltar' ? COLORES_MARCA : COLORES} sinBlanco /><Acciones /></>; break;
       case 'tapar': cont = <><h2>Recuadro que tapa</h2><p className="ayuda">Cubre lo de debajo pero no lo borra. Para borrar de verdad usa «Borrar datos sensibles» en Más.</p><Colores valor={o.color} poner={c => cambiar(o, { color: c })} etiqueta="Color" /><Acciones /></>; break;
@@ -280,6 +286,7 @@ export function Propiedades() {
       {['rect', 'elipse', 'linea', 'flecha'].includes(h) && <div className="segmentado ancho" role="radiogroup" aria-label="Forma">
         {(['rect', 'elipse', 'linea', 'flecha'] as const).map(x => <button key={x} role="radio" aria-checked={h === x} aria-label={NOMBRE_H[x]} title={NOMBRE_H[x]} onClick={() => ed.setHerramienta(x)}><Icono n={x === 'rect' ? 'forma' : x} /></button>)}</div>}
       {['dibujar', 'rect', 'elipse', 'linea', 'flecha'].includes(h) && <><Colores valor={ed.tinta.color} poner={c => ed.setTinta({ ...ed.tinta, color: c })} etiqueta="Color" sinBlanco /><Grosor valor={ed.tinta.grosor} poner={g => ed.setTinta({ ...ed.tinta, grosor: g })} /></>}
+      {h === 'marcar' && <OpcionesRelleno />}
       {h === 'texto' && <>
         <label className="check-fila"><input type="checkbox" checked={ed.imitarCercano} onChange={e => ed.setImitarCercano(e.target.checked)} />Imitar el texto de al lado (fuente, tamaño y color)</label>
         <p className="ayuda">{ed.imitarCercano ? 'Al hacer clic junto a un texto del PDF, el nuevo texto copiará su estilo. Si no hay texto cerca, se usa el de abajo.' : 'Se usará este estilo:'}</p>
@@ -300,8 +307,35 @@ function Acciones() {
   const ed = useEditor();
   return <div className="acciones">
     <button className="btn btn-borde" onClick={ed.duplicarSeleccion}><Icono n="copiar" />Duplicar</button>
+    <div className="acciones-orden">
+      <button className="btn btn-borde" title="Traer al frente" onClick={() => ed.despachar({ t: 'orden', ids: ed.seleccion, a: 'frente' })}><Icono n="frente" />Al frente</button>
+      <button className="btn btn-borde" title="Enviar al fondo" onClick={() => ed.despachar({ t: 'orden', ids: ed.seleccion, a: 'fondo' })}><Icono n="fondo" />Al fondo</button>
+    </div>
     <button className="btn btn-borde peligro" onClick={ed.borrarSeleccion}><Icono n="borrar" />Eliminar</button>
   </div>;
+}
+const MARCAS_RELLENO: [QueRelleno, string, string][] = [['check', 'check', 'Visto'], ['cruz', 'cerrar', 'Equis'], ['punto', 'punto', 'Punto'], ['fecha', 'calendario', 'Fecha'], ['sello', 'sello', 'Sello']];
+function OpcionesRelleno() {
+  const { relleno: r, setRelleno } = useEditor();
+  const poner = (c: Partial<typeof r>) => setRelleno({ ...r, ...c });
+  return <>
+    <div className="opciones-relleno" role="radiogroup" aria-label="Qué poner">
+      {MARCAS_RELLENO.map(([q, n, t]) => <button key={q} role="radio" aria-checked={r.que === q} onClick={() => poner({ que: q })}><Icono n={n} />{t}</button>)}
+    </div>
+    {r.que === 'fecha' && <label className="campo"><span>Formato</span><select value={r.formato} onChange={e => poner({ formato: e.target.value as FormatoFecha })}>
+      {(['corta', 'guiones', 'larga'] as const).map(f => <option key={f} value={f}>{textoFecha(f)}</option>)}</select></label>}
+    {r.que === 'sello' ? <>
+      <div className="campo"><span>Modelos</span><div className="sellos" role="group" aria-label="Modelos de sello">
+        {SELLOS.map(([t, c]) => <button key={t} aria-pressed={r.texto === t} style={{ color: c }} onClick={() => poner({ texto: t, colorSello: c })}>{t}</button>)}</div></div>
+      <label className="campo"><span>Texto del sello</span><input type="text" value={r.texto} maxLength={40} onChange={e => poner({ texto: e.target.value })} /></label>
+      <label className="check-fila"><input type="checkbox" checked={r.conFecha} onChange={e => poner({ conFecha: e.target.checked })} />Incluir la fecha de hoy</label>
+      <Colores valor={r.colorSello} poner={c => poner({ colorSello: c })} etiqueta="Color" sinBlanco />
+    </> : <>
+      <label className="campo"><span>Tamaño: {r.tam} pt</span><input type="range" min={6} max={48} step={1} value={r.tam} onChange={e => poner({ tam: +e.target.value })} /></label>
+      <Colores valor={r.color} poner={c => poner({ color: c })} etiqueta="Color" sinBlanco />
+    </>}
+    {['check', 'cruz', 'punto'].includes(r.que) && <p className="ayuda">Puedes poner varias seguidas. Pulsa Esc al terminar.</p>}
+  </>;
 }
 function Grosor({ valor, poner }: { valor: number; poner: (g: number) => void }) {
   return <label className="campo"><span>Grosor: {valor} pt</span><input type="range" min={0.5} max={12} step={0.5} value={valor} onChange={e => poner(+e.target.value)} /></label>;
@@ -323,6 +357,9 @@ export function Lienzo() {
   const ed = useEditor();
   const ref = useRef<HTMLDivElement>(null);
   const [encima, setEncima] = useState(false);
+  const { doc } = ed, objsDe = usePorPagina(doc.objetos), zonasDe = usePorPagina(doc.quitar);
+  const elegidosDe = (id: string) => (ed.seleccion.length ? objsDe(id).filter(o => ed.seleccion.includes(o.id)).map(o => o.id).join(' ') : '');
+  const editandoEn = (id: string) => (ed.editando && objsDe(id).some(o => o.id === ed.editando) ? ed.editando : null);
   useEffect(() => {
     const el = ref.current!;
     const rueda = (e: WheelEvent) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); ed.setZoom(z => z * (e.deltaY < 0 ? 1.1 : 1 / 1.1)); } };
@@ -342,7 +379,9 @@ export function Lienzo() {
   return (
     <main className={`lienzo${encima ? ' encima' : ''}`} ref={ref} aria-label="Documento" onScroll={alDesplazar}
       onDragOver={e => { e.preventDefault(); setEncima(true); }} onDragLeave={e => { if (e.currentTarget === e.target) setEncima(false); }} onDrop={soltar}>
-      {ed.doc.paginas.length ? ed.doc.paginas.map((p, i) => <PaginaVista key={p.id} p={p} indice={i} />) : <Inicio />}
+      {ed.doc.paginas.length ? ed.doc.paginas.map((p, i) => <PaginaVista key={p.id} p={p} indice={i} zoom={ed.zoom} herramienta={ed.herramienta}
+        objetos={objsDe(p.id)} zonas={zonasDe(p.id)} elegidos={elegidosDe(p.id)} editando={editandoEn(p.id)} cuentagotas={ed.cuentagotas} actual={i === ed.paginaActual}
+        busqueda={ed.busqueda} formulario={doc.formulario} conSello={!!ed.sello} />) : <Inicio />}
     </main>
   );
 }

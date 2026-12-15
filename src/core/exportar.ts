@@ -1,8 +1,9 @@
 /* Exportación: 1) MuPDF borra de verdad lo quitado, 2) pdf-lib arma páginas y dibuja los objetos nuevos. */
 import {
   PDFDocument, PDFPage, StandardFonts, PDFFont, rgb, degrees, BlendMode, LineCapStyle,
-  PDFTextField, PDFCheckBox, PDFDropdown, PDFRadioGroup, PDFOptionList, PDFHexString, PDFName
+  PDFTextField, PDFCheckBox, PDFDropdown, PDFRadioGroup, PDFOptionList, PDFHexString, PDFName, PDFForm
 } from 'pdf-lib';
+import { SELLO, basesSello } from './relleno';
 import type { Documento, Obj, ObjTexto, EstiloTexto, Pagina, Quitar } from './tipos';
 import { archivo } from './pdf';
 import { recurso } from './recursos';
@@ -145,6 +146,22 @@ async function dibujarObjeto(doc: PDFDocument, pag: PDFPage, c: Caja, o: Obj, ca
       }
       return;
     }
+    case 'sello': {
+      const k = o.w / o.w0, color = hexARgb(o.color), b = SELLO.borde / 2, r = SELLO.radio;
+      const clave = 'sello:negrita';
+      if (!cache.has(clave)) cache.set(clave, { f: await doc.embedFont(StandardFonts.HelveticaBold), base: 0 });
+      const f = cache.get(clave)!.f;
+      const [ox, oy] = aPdf(c, o.x, o.y), X = o.w0 - b, Y = o.h0 - b;
+      pag.drawSvgPath(`M ${b + r} ${b} H ${X - r} Q ${X} ${b} ${X} ${b + r} V ${Y - r} Q ${X} ${Y} ${X - r} ${Y} H ${b + r} Q ${b} ${Y} ${b} ${Y - r} V ${b + r} Q ${b} ${b} ${b + r} ${b} Z`,
+        { x: ox, y: oy, scale: k, borderColor: color, borderWidth: SELLO.borde, rotate: rot });
+      for (const [t, tam, base] of [[o.texto, SELLO.tam, basesSello.texto], [o.sub, SELLO.sub, basesSello.sub]] as const) {
+        if (!t) continue;
+        const s = limpiar(f, t, avisos), w = f.widthOfTextAtSize(s, tam * k);
+        const [x, y] = aPdf(c, o.x + (o.w - w) / 2, o.y + base * k);
+        pag.drawText(s, { x, y, size: tam * k, font: f, color, rotate: rot });
+      }
+      return;
+    }
     case 'tinta': {
       const [ox, oy] = aPdf(c, 0, 0);
       const sx = o.w / (o.w0 || 1), sy = o.h / (o.h0 || 1);
@@ -173,6 +190,21 @@ async function dibujarObjeto(doc: PDFDocument, pag: PDFPage, c: Caja, o: Obj, ca
 export class ErrorExportar extends Error {}
 
 /* ---------- Formularios ---------- */
+/* En una lista, cada opción puede tener un valor interno («MX») y un texto visible («México»).
+   pdf-lib solo conoce el visible: se dibuja con él y se guarda el interno, que es lo que espera quien recibe el formulario. */
+function elegirOpcion(form: PDFForm, c: PDFDropdown | PDFOptionList, valor: string) {
+  if (!valor) { c.clear(); return; }
+  const campo = c.acroField, opciones = campo.getOptions();
+  const i = opciones.findIndex(o => o.value.decodeText() === valor);
+  if (i < 0) { c.select(valor); return; }
+  const visible = (opciones[i].display ?? opciones[i].value).decodeText();
+  c.select(visible);
+  if (visible === valor) return;
+  c.defaultUpdateAppearances(form.getDefaultFont());
+  campo.dict.set(PDFName.of('V'), opciones[i].value);
+  if (c instanceof PDFOptionList) campo.dict.set(PDFName.of('I'), form.doc.context.obj([i])); else campo.dict.delete(PDFName.of('I'));
+  form.markFieldAsClean(c.ref); // que no se vuelva a dibujar con el valor interno
+}
 function rellenar(pdf: PDFDocument, valores: Record<string, string | boolean>, avisos: Set<string>) {
   if (!Object.keys(valores).length) return;
   const form = pdf.getForm();
@@ -181,7 +213,7 @@ function rellenar(pdf: PDFDocument, valores: Record<string, string | boolean>, a
       const c = form.getField(nombre);
       if (c instanceof PDFTextField) c.setText(String(valor).normalize('NFC'));
       else if (c instanceof PDFCheckBox) valor ? c.check() : c.uncheck();
-      else if (c instanceof PDFDropdown || c instanceof PDFOptionList) c.select(String(valor));
+      else if (c instanceof PDFDropdown || c instanceof PDFOptionList) elegirOpcion(form, c, String(valor));
       else if (c instanceof PDFRadioGroup) c.select(String(valor));
     } catch { avisos.add(`No se pudo escribir en el campo «${nombre}».`); }
   }
@@ -274,9 +306,9 @@ export async function exportarDocumento(d: Documento, op: { aplanarFormulario?: 
 
   // 3) Giro y objetos
   const cache = new Map<string, FuentePdf>(); const imgs = new Map<string, any>();
-  const todos = [...d.objetos, ...objetosExtra];
-  // los "tapar" van primero (debajo), las notas al final
-  const orden = (o: Obj) => (o.tipo === 'tapar' ? 0 : o.tipo === 'nota' ? 2 : 1);
+  // Mismo orden que en pantalla: lo que tapa el original va debajo de todo; las notas, encima.
+  const todos = [...objetosExtra, ...d.objetos];
+  const orden = (o: Obj) => (o.tipo === 'nota' ? 1 : 0);
   for (let i = 0; i < d.paginas.length; i++) {
     const p = d.paginas[i], pg = paginasOut[i];
     const caja = cajaDe(pg, p);

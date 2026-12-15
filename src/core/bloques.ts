@@ -123,19 +123,21 @@ export async function bloquesDeTexto(pagina: PDFPageProxy): Promise<BloqueTexto[
     const izq = l.renglon[l.renglon.indexOf(l) - 1]; if (izq && SOLO_VINETA.test(izq.fila.texto)) return true;
     return VINETA.test(l.fila.texto) && (VINETA.test(g[0].fila.texto) || /[.;:,]$|\s[yo]$/.test(u.fila.texto) || /^[^\p{L}\d(]/u.test(l.fila.texto));
   };
+  // Un índice (m², CO₂) o una palabra más grande separan un poco su línea, y una frase que sigue en minúscula tras una línea llena es la misma: ese salto no corta.
+  const holgada = (u: Linea, l: Linea, borde: number) => [u, l].some(x => x.frags.some(f => f.extra || f.tam > x.tam + 0.6)) || (/^\p{Ll}/u.test(l.fila.texto) && u.x2 > borde - u.tam * 5 && !/[.:;]$/.test(u.fila.texto));
   const grupos: Linea[][] = [];
   for (const l of lineas.sort((a, b) => a.ang - b.ang || a.base - b.base || a.x - b.x)) {
     const g = grupos.find(g => {
       const u = g[g.length - 1], salto = l.base - u.base;
-      return u.ang === l.ang && Math.abs(u.tam - l.tam) < 0.6 && l.frags.some(f => g.some(m => m.frags.some(n => n.fuente === f.fuente))) && !g.some(m => tabla(m, l)) && !(l.renglon.length > 1 && u.renglon.length === 1 && g.length > 1 && l.renglon.some(q => q !== l && corta(q)) && salto > (u.base - g[g.length - 2].base) * 1.08) && !item(l, u, g) && salto > u.tam * 0.8 && salto < u.tam * 1.75 && l.x < Math.max(...g.map(m => m.x2)) && l.x2 > Math.min(...g.map(m => m.x))
+      return u.ang === l.ang && Math.abs(u.tam - l.tam) < 0.6 && l.frags.some(f => g.some(m => m.frags.some(n => n.fuente === f.fuente))) && !g.some(m => tabla(m, l)) && !(l.renglon.length > 1 && u.renglon.length === 1 && g.length > 1 && l.renglon.some(q => q !== l && corta(q)) && salto > (u.base - g[g.length - 2].base) * 1.08 && !holgada(u, l, Math.max(...g.map(m => m.x2)))) && !item(l, u, g) && salto > u.tam * 0.8 && salto < u.tam * 1.75 && l.x < Math.max(...g.map(m => m.x2)) && l.x2 > Math.min(...g.map(m => m.x))
         && (Math.min(Math.abs(l.x - g[0].x), Math.abs(l.x - u.x)) < u.tam * 2.5 || (g.length === 1 && l.x < u.x && u.x - l.x < u.tam * 4.5 && u.x2 > l.x2 - l.tam * 3)); // o con sangría en la primera línea
     });
     if (g) g.push(l); else grupos.push([l]);
   }
   // Un salto claramente mayor que los demás separa dos textos (filas de una tabla con descripciones de varias líneas).
   for (let k = 0; k < grupos.length; k++) {
-    const g = grupos[k], ss = g.slice(1).map((l, i) => l.base - g[i].base), min = Math.min(...ss); if (g.length < 3) continue;
-    const i = ss.findIndex(s => s > min * 1.2 && s - min > 1.5); if (i >= 0) grupos.splice(k, 1, g.slice(0, i + 1), g.slice(i + 1)), k--;
+    const g = grupos[k], ss = g.slice(1).map((l, i) => l.base - g[i].base), min = Math.min(...ss); const borde = Math.max(...g.map(l => l.x2)); if (g.length < 3) continue;
+    const i = ss.findIndex((s, i) => s > min * 1.2 && s - min > 1.5 && !holgada(g[i], g[i + 1], borde)); if (i >= 0) grupos.splice(k, 1, g.slice(0, i + 1), g.slice(i + 1)), k--;
   }
   // Solo texto horizontal o girado en ángulo recto (el inclinado no se puede reescribir con fiabilidad).
   return grupos.filter(g => g[0].ang % 90 === 0).map(g => armar(nuevoId('b'), g.map(l => l.fila), g[0].ang, oculto));
@@ -152,13 +154,13 @@ function armar(id: string, filas: Fila[], angulo: number, oculto: boolean): Bloq
   // Si la primera palabra de la línea siguiente cabía en esta, el salto era a propósito (direcciones, listas). En cajas estrechas, siempre.
   // De la línea más larga no hay esa prueba: si le sobraba sitio hasta el margen y lo demás también va suelto, son líneas independientes.
   const corte = filas.map((f, i): boolean | null => {
-    if (!i) return null; const a = ms[i - 1], t = f.texto, palabra = ms[i].w * (t.split(' ')[0].length / Math.max(1, t.length)) + e.tam * 0.3;
+    if (!i) return null; const a = ms[i - 1], t = f.texto, palabra = ms[i].w * (t.split(' ')[0].length / Math.max(1, t.length)) * (/^\p{Ll}/u.test(t) ? 1.3 : 1) + e.tam * 0.3; // el ancho es una estimación: si sigue en minúscula, con más margen
     if (w < e.tam * 11 && alinear !== 'justify') return true;
     if (palabra < (alinear === 'left' || alinear === 'justify' ? u + w - a.x - a.w : w - a.w)) return true;
     return alinear !== 'justify' && a.w > w - 1 && /^[^\p{Ll}]/u.test(t) && !/[,;-]$/.test(filas[i - 1].texto) && palabra < filas[i - 1].derecha - a.x - a.w ? null : false;
   });
   // Líneas cortas con mucho sitio libre a la derecha, y ninguna sigue en minúscula: una dirección, un membrete, una firma.
-  if (alinear !== 'justify' && filas.length > 1 && w < (Math.min(...filas.map(f => f.derecha)) - u) * 0.6 && !filas.slice(1).some(f => /^\p{Ll}/u.test(f.texto))) corte.fill(true, 1);
+  if (alinear !== 'justify' && filas.length > 1 && w < (Math.min(...filas.map(f => f.derecha)) - u) * 0.6 && !filas.slice(1).some(f => /^\p{Ll}/u.test(f.texto)) && !filas.slice(0, -1).some(f => /(,|\s(de|del|la|las|el|los|en|para|por|con|y|e|o|u|a|al|que|su|un|una))$/i.test(f.texto))) corte.fill(true, 1);
   const otros = corte.slice(1).filter(c => c !== null), sueltas = !otros.includes(false);
   let texto = filas[0].texto;
   for (let i = 1; i < filas.length; i++) {

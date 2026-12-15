@@ -44,6 +44,20 @@ await caso('texto alternativo', async () => {
     await censurar(p, 55, 45, 255, 65); const d = await guardar(p, 'r5-alt.pdf'); ok(!rastros(d, '45678912').length && !rastros(d, '0034003500360037').length && /Otro texto/.test(todo(d)), `el dato no queda en el texto alternativo (${k})`); await p.context().close();
   }
 });
+await caso('girada', async () => {
+  // Página a 180° y 90°: lo escondido por la celda se borra igual y no se toca lo ajeno.
+  for (const giro of [180, 90]) {
+    const f = await pdf((t, w, d, [g]) => { g.pushOperators(pushGraphicsState(), rectangle(60, 95, 90, 18), clip(), endPath()); t(62, 100, 'Juan Perez Soto con DNI 45678912 y cuenta 99887766'); g.pushOperators(popGraphicsState()); t(62, 120, 'Fila de arriba 1500 con mas texto a la derecha'); t(62, 80, 'Fila de abajo 2300 con mas texto a la derecha'); }), d0 = mupdf.Document.openDocument(f.buffer, 'application/pdf').asPDF(); d0.loadPage(0).getObject().put('Rotate', giro); f.buffer = Buffer.from(d0.saveToBuffer('').asUint8Array());
+    const p = await nueva(f), z = giro === 180 ? [595 - 152, 96, 595 - 58, 113] : [96, 58, 113, 152], k = (await p.locator('.pagina-marco').first().boundingBox()).width / (giro === 180 ? 595 : 842) / ((await p.locator('.pagina-marco').first().boundingBox()).width / 595);
+    await censurar(p, z[0] * k, z[1] * k, z[2] * k, z[3] * k); const s = letras(await guardar(p, 'r5-girada.pdf')).map(c => c.c).join(''); ok(!/45678912|99887766|Perez/.test(s) && /arriba 1500 con/.test(s) && /abajo 2300 con/.test(s), `página a ${giro}°: borra también lo escondido y respeta lo demás (${s})`); await p.context().close();
+  }
+});
+await caso('indices', async () => {
+  const p = await nueva(await html('<p style="font:11pt Arial">El arrendador declara que el inmueble de 120 m<sup>2</sup> con emisiones de CO<sub>2</sub> medidas que es materia del presente contrato se encuentra en buen estado de conservación, y el arrendatario pagará la suma de <span style="font-size:14pt">S/ 1,500.00</span> cada mes calendario durante todo el plazo que dure el presente contrato, sin que haga falta requerimiento alguno de la otra parte.</p>')); const s = await abrirBloque(p, 'arrendador'); ok(/inmueble/.test(s) && /otra parte\./.test(s) && !/\n/.test(s.trim()), `un párrafo con m², CO₂ y un importe más grande se abre entero (${JSON.stringify(s)})`);
+});
+await caso('estrecho', async () => {
+  const p = await nueva(await pdf(t => { t(60, 780, 'Informe de Gestion Anual de la'); t(60, 766, 'Gerencia de Operaciones 2026'); })); ok(/de la Gerencia/.test(await abrirBloque(p, 'Informe')), 'un título en dos líneas no se toma por una dirección');
+});
 await caso('letras vecinas', async () => {
   const f = await html('<div style="font:12pt Georgia;text-align:justify;width:150mm"><p>Me dirijo a usted para comunicarle que debido a la revisión de los contratos que celebran las partes, y a solicitud del área, el documento presente queda en suspenso a partir de hoy.</p></div>'), base = mupdf.Document.openDocument(f.buffer, 'application/pdf').asPDF(), l = letras(base), ws = []; let w = [];
   for (const c of l) { if (!c.c.trim() || (w.length && Math.abs(w[0].y - c.y) > 1)) { if (w.length) ws.push(w); w = []; } if (c.c.trim()) w.push(c); } if (w.length) ws.push(w);

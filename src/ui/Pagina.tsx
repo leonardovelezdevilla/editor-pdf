@@ -2,14 +2,14 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useEditorVivo, type Resultados } from './Editor';
 import { aMarco, aVista, paginaPdf, renderizar, archivo } from '../core/pdf';
-import { bloquesDeTexto, bloquesVivos, type BloqueTexto } from '../core/bloques';
+import { bloquesDeTexto, bloquesVivos, lineasProtegidas, type BloqueTexto } from '../core/bloques';
 import { recurso, guardarRecurso } from '../core/recursos';
 import { estadoMotor, alCambiarMotor, imagenesOriginales, vistaPrevia, type ImagenOriginal } from '../core/motor';
 import { nuevoId, type EstiloTexto, type Corte, type Herramienta, type Obj, type ObjTexto, type Pagina, type Quitar, type Rect } from '../core/tipos';
 import { cargarFuente } from '../core/fuentes';
 import { zonaParaTapar } from '../core/exportar';
 import { SELLO, anchoSello, basesSello, objetoRelleno } from '../core/relleno';
-import { angulo360, bajoZona, cajaDe, conTam, dentroDe, enderezar, esLinea as esUnaLinea, rotar, seGira } from '../core/geometria';
+import { AVISO_ZONA, angulo360, bajoZona, cajaDe, conTam, dentroDe, enderezar, esLinea as esUnaLinea, rotar, seGira } from '../core/geometria';
 import { Recorte } from './Recorte';
 import { cssTexto, altoTexto } from './texto';
 import { CamposFormulario } from './Formulario';
@@ -338,6 +338,8 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
     if (texto === o.texto) { despachar({ t: 'terminarSinCambios', id: o.id }); return; }
     despachar({ t: 'cambiar', id: o.id, cambios: { texto, ...conTam(o, o.w, altoTexto({ ...o, texto })) } });
     despachar({ t: 'confirmar' }); // crear el texto y escribirlo es un solo paso para deshacer
+    const n = { ...o, texto, ...conTam(o, o.w, altoTexto({ ...o, texto })) } as ObjTexto, c = cajaDe(n), antes = cajaDe(o), pg = ed.doc.paginas.find(x => x.id === o.pagina);
+    const fuera = (r: Rect) => pg && Math.max(r.x + r.w - pg.ancho, r.y + r.h - pg.alto, -r.x, -r.y); if (pg && fuera(c)! > 6 && fuera(c)! > fuera(antes)! + 1) ed.avisar('El texto se sale de la página y esa parte no se verá al guardar. Súbelo, ensancha el cuadro o achica la letra.', 'info');
   }, [ed]);
 
   /* Elemento de los que dejan pasar el clic que está en ese punto. */
@@ -383,7 +385,12 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
     }
     if (h === 'nota') {
       const o: Obj = { id: nuevoId(), tipo: 'nota', pagina: p.id, x: pt.x - 11, y: pt.y - 11, w: 22, h: 22, texto: '', color: '#ffd84d' };
-      ed.agregarObjetos([o]); ed.setHerramienta('seleccionar'); return true;
+      ed.agregarObjetos([o]); ed.setHerramienta('seleccionar');
+      setTimeout(() => { // en pantallas angostas el panel se abre abajo y podría taparla
+        const el = document.querySelector(`.lienzo [data-obj="${o.id}"]`), l = el?.closest('.lienzo'); if (!el || !l) return;
+        const r = el.getBoundingClientRect(), v = l.getBoundingClientRect(); if (r.bottom > v.bottom - 12) l.scrollTop += r.bottom - v.bottom + 60;
+      }, 60);
+      return true;
     }
     if (h === 'imagen') {
       const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
@@ -405,8 +412,11 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
       const a = capa.current!.getBoundingClientRect(), l = capa.current!.closest('.lienzo')!.getBoundingClientRect();
       const pt = punto({ clientX: (Math.max(a.left, l.left) + Math.min(a.right, l.right)) / 2, clientY: (Math.max(a.top, l.top) + Math.min(a.bottom, l.bottom)) / 2 }), texto = (ev as CustomEvent).detail as string | null;
       if (!texto) { colocarRef.current(pt); return; }
-      const w = Math.min(320, p.ancho - 24), o: ObjTexto = { id: nuevoId(), tipo: 'texto', pagina: p.id, x: pt.x - w / 2, y: 0, w, h: 0, texto, estilo: ed.estiloNuevo }; // texto pegado desde otro programa
-      o.h = altoTexto(o); o.y = Math.max(4, pt.y - o.h / 2); ed.setHerramienta('seleccionar'); ed.agregarObjetos([p.giro ? enderezar(o, p.giro) : o]);
+      const [anchoV, altoV] = p.giro % 180 ? [p.alto, p.ancho] : [p.ancho, p.alto], margen = Math.min(56, anchoV * 0.1), util = anchoV - margen * 2, alto = altoV - margen * 2;
+      const mide = (w: number) => altoTexto({ texto, estilo: ed.estiloNuevo, w });
+      if (mide(util) > alto) { ed.pegarLargo(texto, p.id, margen); return; } // no cabe en una página: sigue en páginas nuevas
+      const w = [Math.min(320, anchoV - 24), util].find(w => mide(w) <= alto * 0.6) ?? util, o: ObjTexto = { id: nuevoId(), tipo: 'texto', pagina: p.id, x: pt.x - w / 2, y: 0, w, h: 0, texto, estilo: ed.estiloNuevo }; // texto pegado desde otro programa
+      o.h = altoTexto(o); o.y = Math.max(4, pt.y - o.h / 2); ed.setHerramienta('seleccionar'); ed.agregarObjetos([dentroDe(p.giro ? enderezar(o, p.giro) : o, p)]);
     };
     window.addEventListener('editor-colocar', f); return () => window.removeEventListener('editor-colocar', f);
   }, [actual, zoom, p]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -416,7 +426,7 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
     const f = async (ev: Event) => {
       const d = (ev as CustomEvent).detail as { pagina: string; x: number; y: number; texto: string }; if (d.pagina !== p.id) return;
       const b = bloquesVivos(await bloquesDe(p), ed.doc.quitar.filter(z => z.pagina === p.id)).find(b => d.x >= b.x - 2 && d.x <= b.x + b.w + 2 && d.y >= b.y - 2 && d.y <= b.y + b.h + 2);
-      if (b) { alAbrir = { texto: d.texto }; convertirRef.current(b); } else ed.avisar('Haz clic en el texto que quieres cambiar.', 'info');
+      if (b) { alAbrir = { texto: d.texto }; convertirRef.current(b); } else if (lineasProtegidas(await bloquesDe(p), ed.doc.quitar.filter(z => z.pagina === p.id), d).length) ed.avisar(AVISO_ZONA, 'info'); else ed.avisar('Haz clic en el texto que quieres cambiar.', 'info');
     };
     window.addEventListener('editor-editar-en', f); return () => window.removeEventListener('editor-editar-en', f);
   }, [p, ed]);
@@ -469,6 +479,7 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
       }
       const bl = t.closest('[data-bloque]') as HTMLElement | null;
       if (bl) { e.preventDefault(); alAbrir = { cx: e.clientX, cy: e.clientY }; convertirBloque(vivos.find(b => b.id === bl.dataset.bloque)!); return; }
+      if (!idObj && lineasProtegidas(bloques, zonas, pt).length) ed.avisar(AVISO_ZONA, 'info');
     }
     if (h === 'seleccionar' && t.tagName === 'SPAN' && t.closest('.textLayer')) { ed.seleccionar([]); return; } // elegir texto del PDF: lo hace el navegador
     if ((h === 'seleccionar' || h === 'editar') && e.pointerType === 'touch') { ed.seleccionar([]); return; } // con el dedo, arrastrar desplaza la página

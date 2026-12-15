@@ -154,6 +154,13 @@ export const parteDe = (b: BloqueTexto, f: Fila, tramos: Tramo[]): BloqueTexto =
   return armar(nuevoId('b'), [{ ...f, tramos, texto: tramos.map(t => t.texto).join(''), centrada: f.centrada && entera, marco: entera ? f.marco : { x, y: Math.min(...tramos.map(t => t.marco.y)), w: u.x + u.w - x, h: Math.max(...tramos.map(t => t.marco.h)) } }], b.angulo, b.oculto);
 };
 
+/* Una línea con un dato sensible marcado no se puede editar: el dato se correría fuera de la zona. */
+const secreta = (b: BloqueTexto, f: Fila, zs: Quitar[]) => { const r = aVista(franja(f.marco), b.angulo); return zs.some(z => z.que === 'todo' && z.x < r.x + r.w && z.x + z.w > r.x && z.y < r.y + r.h && z.y + z.h > r.y); };
+/** Textos de las líneas protegidas por una zona sensible; con un punto, solo la que está debajo. */
+export const lineasProtegidas = (bloques: BloqueTexto[], zonas: Quitar[], pt?: { x: number; y: number }): string[] => bloques.flatMap(b => b.filas.filter(f => {
+  if (!secreta(b, f, zonas)) return false; if (!pt) return true; const r = aVista(f.marco, b.angulo); return pt.x >= r.x - 2 && pt.x <= r.x + r.w + 2 && pt.y >= r.y - 2 && pt.y <= r.y + r.h + 2;
+}).map(f => f.texto));
+
 /** Lo que queda de los párrafos después de quitar las zonas ya editadas o borradas. */
 export function bloquesVivos(bloques: BloqueTexto[], zonas: Quitar[]): BloqueTexto[] {
   const zs = zonas.filter(z => z.que !== 'imagen'); if (!zs.length) return bloques;
@@ -163,9 +170,7 @@ export function bloquesVivos(bloques: BloqueTexto[], zonas: Quitar[]): BloqueTex
       const m = franja(t.marco), r = aVista({ x: m.x, y: m.y + m.h * 0.35, w: Math.max(m.w, 0.1), h: m.h * 0.3 }, b.angulo);
       return !zs.some(z => Math.max(0, Math.min(z.x + z.w, r.x + r.w) - Math.max(z.x, r.x)) * Math.max(0, Math.min(z.y + z.h, r.y + r.h) - Math.max(z.y, r.y)) > r.w * r.h * 0.3);
     };
-    // Una línea con un dato sensible marcado no se puede editar: el dato se correría fuera de la zona.
-    const secreta = (f: Fila) => { const r = aVista(franja(f.marco), b.angulo); return zs.some(z => z.que === 'todo' && z.x < r.x + r.w && z.x + z.w > r.x && z.y < r.y + r.h && z.y + z.h > r.y); };
-    const filas = b.filas.map(f => ({ f, ts: secreta(f) ? [] : f.tramos.filter(vive) }));
+    const filas = b.filas.map(f => ({ f, ts: secreta(b, f, zs) ? [] : f.tramos.filter(vive) }));
     if (filas.every(x => x.ts.length === x.f.tramos.length)) return [b];
     const grupos: Fila[][] = [[]];
     for (const { f, ts } of filas) { if (!ts.length) { grupos.push([]); continue; } if (ts.length === f.tramos.length) { grupos[grupos.length - 1].push(f); continue; }

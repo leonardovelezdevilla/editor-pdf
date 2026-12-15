@@ -125,6 +125,12 @@ async function componer(doc: PDFDocument, cache: Map<string, FuentePdf>, e: Esti
 }
 
 export const ajustarLineas = (texto: string, medir: (s: string) => number, ancho: number): string[] => partirLineas(texto, medir, ancho).map(l => l.t);
+/** Reparte un texto largo en trozos que caben en un alto dado, sin cortar líneas ni perder nada. */
+export function repartirTexto(texto: string, medir: (s: string) => number, ancho: number, lineas: number): string[] {
+  const ls = partirLineas(texto, medir, ancho), r: string[] = [];
+  for (let i = 0; i < ls.length; i += lineas) r.push(ls.slice(i, i + lineas).map((l, k, t) => l.t + (k === t.length - 1 ? '' : l.sigue ? ' ' : '\n')).join(''));
+  return r;
+}
 /** sigue: la línea se cortó por falta de sitio (solo esas se justifican). */
 function partirLineas(texto: string, medir: (s: string) => number, ancho: number): { t: string; sigue: boolean }[] {
   const out: { t: string; sigue: boolean }[] = [];

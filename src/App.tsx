@@ -36,6 +36,9 @@ function Atajos() {
       if (ctrl && k === '0') { e.preventDefault(); ajustarAncho(ed); return; }
       if (document.querySelector('.ocupado')) return;
       const enCampo = t.classList.contains('campo-form') && ctrl && (k === 'z' || k === 'y'); // lo escrito en un campo se deshace como un cambio más
+      if (t instanceof HTMLInputElement && t.type === 'number' && ctrl && (k === 'z' || k === 'y')) { // el número ya se aplicó: se deshace como cualquier cambio
+        e.preventDefault(); t.blur(); ed.despachar({ t: k === 'y' || e.shiftKey ? 'rehacer' : 'deshacer' }); requestAnimationFrame(() => { if (t.isConnected) t.focus({ preventScroll: true }); }); return;
+      }
       if (escribiendo && !enCampo) return;
       if (ed.recorte) { // recortando: Intro termina; Esc o deshacer lo dejan como estaba
         if (e.key === 'Enter' && !enBoton) { e.preventDefault(); ed.aplicarRecorte(); return; }
@@ -81,7 +84,7 @@ function Atajos() {
       const f = [...(e.clipboardData?.files ?? [])].find(x => x.type.startsWith('image/'));
       if (f) { e.preventDefault(); ed.insertarImagen(f); return; }
       const texto = e.clipboardData?.getData('text/plain').replace(/\r/g, '').trim();
-      if (texto) { e.preventDefault(); window.dispatchEvent(new CustomEvent('editor-colocar', { detail: texto.slice(0, 5000) })); }
+      if (texto) { e.preventDefault(); window.dispatchEvent(new CustomEvent('editor-colocar', { detail: texto })); }
       else if (ed.hayCopiados) { e.preventDefault(); ed.pegar(); }
     };
     const copiar = (e: ClipboardEvent) => {

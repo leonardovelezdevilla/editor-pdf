@@ -64,6 +64,7 @@ export const guardarCopia = (id: string, c: Copia): Promise<boolean> => enFila((
 
 /** Copias que no pertenecen a un documento abierto ahora mismo en otra pestaña, de la más reciente a la más antigua. */
 export async function listarCopias(): Promise<ResumenCopia[]> {
+  await cola; // lo que se está guardando o borrando, primero
   const todas = await tx<ResumenCopia[]>('readonly', (s, listo) => {
     const lista: ResumenCopia[] = [], r = s.openCursor(); listo(lista);
     r.onsuccess = () => {

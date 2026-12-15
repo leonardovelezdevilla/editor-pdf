@@ -7,7 +7,7 @@ import { Numero, flechas } from './controles';
 import { bloquesDe, colorDe, fondoDe, lienzoDe } from './Pagina';
 import { altoTexto } from './texto';
 import { reemplazarEnBloque } from './bloque';
-import { bloquesVivos } from '../core/bloques';
+import { bloquesVivos, lineasProtegidas } from '../core/bloques';
 import { aplanar, comprimir } from '../core/motor';
 import { exportarDocumento, ErrorExportar } from '../core/exportar';
 import { ErrorGuardar, guardarArchivo } from '../core/entorno';
@@ -177,18 +177,19 @@ export function ExcelDialogo() {
 /* ---------------- Buscar y reemplazar ---------------- */
 export function ReemplazarDialogo() {
   const ed = useEditor();
-  const [q, setQ] = useState(''), [por, setPor] = useState(''), [exacto, setExacto] = useState(false), [n, setN] = useState<number | null>(null), [parecido, setParecido] = useState(false), [va, setVa] = useState(false);
+  const [q, setQ] = useState(''), [por, setPor] = useState(''), [exacto, setExacto] = useState(false), [n, setN] = useState<number | null>(null), [protegidas, setProtegidas] = useState(0), [parecido, setParecido] = useState(false), [va, setVa] = useState(false);
   // Busca tal cual se escribe (los signos no tienen significado especial); cualquier espacio vale por un salto de línea.
   const patron = (t: string) => new RegExp(t.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'), exacto ? 'gu' : 'giu');
   const vivosDe = async (p: Pagina) => bloquesVivos(await bloquesDe(p), ed.doc.quitar.filter(z => z.pagina === p.id));
   useEffect(() => {
     setN(null); if (!q.trim()) return; let vivo = true;
     const t = setTimeout(async () => {
-      const re = patron(q), nq = normalizar(q.trim()).replace(/\s+/g, ' '); let c = 0, otro = false;
+      const re = patron(q), nq = normalizar(q.trim()).replace(/\s+/g, ' '); let c = 0, otro = false, prot = 0;
       const ver = (t: string) => { c += t.match(re)?.length ?? 0; otro ||= normalizar(t).replace(/\s+/g, ' ').includes(nq); };
       for (const o of ed.doc.objetos) if (o.tipo === 'texto' && !bajoZona(o, ed.doc.quitar)) ver(o.texto);
-      for (const p of ed.doc.paginas) { if (!vivo) return; for (const b of await vivosDe(p)) ver(b.texto); }
-      if (vivo) { setN(c); setParecido(otro); }
+      for (const p of ed.doc.paginas) { if (!vivo) return; for (const b of await vivosDe(p)) ver(b.texto); const zs = ed.doc.quitar.filter(z => z.pagina === p.id && z.que === 'todo'); if (zs.length) for (const t of lineasProtegidas(await bloquesDe(p), zs)) prot += t.match(re)?.length ?? 0; }
+      for (const o of ed.doc.objetos) if (o.tipo === 'texto' && bajoZona(o, ed.doc.quitar)) prot += o.texto.match(re)?.length ?? 0;
+      if (vivo) { setProtegidas(prot); setN(c); setParecido(otro); }
     }, 250);
     return () => { vivo = false; clearTimeout(t); };
   }, [q, exacto]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -213,7 +214,7 @@ export function ReemplazarDialogo() {
         <label className="campo"><span>Buscar</span><input type="text" value={q} onChange={e => setQ(e.target.value)} autoFocus data-foco /></label>
         <label className="campo"><span>Reemplazar por</span><input type="text" value={por} onChange={e => setPor(e.target.value)} /></label>
         <label className="check-fila"><input type="checkbox" checked={exacto} onChange={e => setExacto(e.target.checked)} />Distinguir mayúsculas y minúsculas</label>
-        <p className="ayuda" role="status">{!q.trim() ? 'Cambia una palabra o frase en todo el documento. En páginas escaneadas, usa antes «Reconocer texto».' : n === null ? 'Buscando…' : n ? `Aparece ${n} ${n === 1 ? 'vez' : 'veces'}.${por ? '' : ' Si dejas vacío el segundo cuadro, se borra.'}` : parecido ? 'Aparece escrito de otra forma. Aquí cuentan las tildes: escríbelo igual que en el documento.' : 'No aparece en el documento.'}</p>
+        <p className="ayuda" role="status">{!q.trim() ? 'Cambia una palabra o frase en todo el documento. En páginas escaneadas, usa antes «Reconocer texto».' : n === null ? 'Buscando…' : n ? `Aparece ${n} ${n === 1 ? 'vez' : 'veces'}.${por ? '' : ' Si dejas vacío el segundo cuadro, se borra.'}${protegidas ? ` No se cambiará${protegidas === 1 ? '' : 'n'} ${protegidas} más, en líneas con una parte marcada para borrar.` : ''}` : protegidas ? 'Solo aparece en líneas con una parte marcada para borrar, y esas no se cambian. Quita la zona con su ✕ si quieres cambiarlas.' : parecido ? 'Aparece escrito de otra forma. Aquí cuentan las tildes: escríbelo igual que en el documento.' : 'No aparece en el documento.'}</p>
       </form>
     </Dialogo>
   );

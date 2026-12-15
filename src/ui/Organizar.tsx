@@ -1,5 +1,5 @@
 /* Organizar páginas: reordenar arrastrando, girar, duplicar, eliminar, insertar, unir, extraer y dividir. */
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useState, useEffect, useRef } from 'react';
 import { useEditor } from './Editor';
 import { usePorPagina } from './porPagina';
 import { Icono } from './Icono';
@@ -41,6 +41,10 @@ export function Organizar() {
     poner([...doc.paginas.slice(0, i + 1), np, ...doc.paginas.slice(i + 1)]);
   };
   const mover = (id: string, a: number) => {
+    if (sel.length > 1 && sel.includes(id)) { // las elegidas van juntas, también con los botones
+      const is = doc.paginas.flatMap((p, i) => (sel.includes(p.id) ? [i] : [])), atras = a < doc.paginas.findIndex(p => p.id === id);
+      soltar(id, atras ? Math.max(0, is[0] - 1) : Math.min(doc.paginas.length, is[is.length - 1] + 2)); return;
+    }
     const sinEsta = doc.paginas.filter(p => p.id !== id); const p = doc.paginas.find(p => p.id === id)!;
     const i = Math.max(0, Math.min(sinEsta.length, a));
     poner([...sinEsta.slice(0, i), p, ...sinEsta.slice(i)]);
@@ -63,6 +67,14 @@ export function Organizar() {
     const ids = doc.paginas.filter(p => sel.includes(p.id)).map(p => p.id);
     ed.guardarPdf({ paginas: ids, nombre: (doc.nombre || 'documento.pdf').replace(/(\.pdf)?$/i, `-paginas.pdf`) });
   };
+  const teclas = useRef<(e: KeyboardEvent) => void>(() => {});
+  teclas.current = e => {
+    const t = e.target as HTMLElement; if (e.defaultPrevented || document.querySelector('dialog[open], .ocupado') || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); setSel(doc.paginas.map(p => p.id)); }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && sel.length) { e.preventDefault(); eliminar(sel); }
+    else if (e.key === 'Escape' && sel.length) { e.preventDefault(); setSel([]); }
+  };
+  useEffect(() => { const f = (e: KeyboardEvent) => teclas.current(e); window.addEventListener('keydown', f); return () => window.removeEventListener('keydown', f); }, []);
   useLayoutEffect(() => { if (ed.paginaActual > 0) document.querySelectorAll('.organizar .tarjeta')[ed.paginaActual]?.scrollIntoView({ block: 'center' }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section className="organizar" aria-label="Organizar páginas"
@@ -97,10 +109,10 @@ export function Organizar() {
             </button>
             <span className="num">{i + 1}</span>
             <div className="ops">
-              <button className="btn btn-icono" aria-label={`Mover página ${i + 1} a la izquierda`} title="Mover antes" disabled={i === 0} onClick={() => mover(p.id, i - 1)}><Icono n="izquierdaF" /></button>
+              <button className="btn btn-icono" aria-label={`Mover página ${i + 1} a la izquierda`} title="Mover antes" disabled={sel.length > 1 && sel.includes(p.id) ? sel.length === doc.paginas.length : i === 0} onClick={() => mover(p.id, i - 1)}><Icono n="izquierdaF" /></button>
               <button className="btn btn-icono" aria-label={`Girar página ${i + 1}`} title="Girar" onClick={() => girar([p.id], 90)}><Icono n="girar" /></button>
               <button className="btn btn-icono peligro" aria-label={`Eliminar página ${i + 1}`} title="Eliminar" onClick={() => eliminar([p.id])}><Icono n="borrar" /></button>
-              <button className="btn btn-icono" aria-label={`Mover página ${i + 1} a la derecha`} title="Mover después" disabled={i === doc.paginas.length - 1} onClick={() => mover(p.id, i + 1)}><Icono n="derechaF" /></button>
+              <button className="btn btn-icono" aria-label={`Mover página ${i + 1} a la derecha`} title="Mover después" disabled={sel.length > 1 && sel.includes(p.id) ? sel.length === doc.paginas.length : i === doc.paginas.length - 1} onClick={() => mover(p.id, i + 1)}><Icono n="derechaF" /></button>
             </div>
           </li>))}
         <li className="tarjeta"><button className="nueva" onClick={() => ed.elegirArchivos(true)}><Icono n="mas" />Añadir PDF o imágenes</button></li>

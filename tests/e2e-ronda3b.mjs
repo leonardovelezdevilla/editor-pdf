@@ -28,7 +28,7 @@ await caso('comentarios', async () => {
 });
 await caso('editar despues', async () => {
   const f = () => pdf(t => { t(60, 780, 'Primera linea del contrato entre las partes firmantes aqui'); t(60, 764, 'El arrendatario Juan Perez Soto con DNI 45678912 declara su'); t(60, 748, 'conformidad con todo lo anterior.'); });
-  const p = await nueva(await f()); await censurar(p, 270, 66, 345, 82); ok(/no aparece/i.test(await buscarR(p, 'Juan Perez Soto', 'Ana')), 'reemplazar no toca una línea con un dato sensible marcado'); await p.click('dialog[open] button:has-text("Cancelar")');
+  const p = await nueva(await f()); await censurar(p, 270, 66, 345, 82); ok(/líneas con una parte marcada/i.test(await buscarR(p, 'Juan Perez Soto', 'Ana')), 'reemplazar no toca una línea con un dato sensible marcado'); await p.click('dialog[open] button:has-text("Cancelar")');
   await p.click('.herr:has-text("Editar texto")'); await p.waitForSelector('.bloque'); ok(!(await p.locator('.bloque').evaluateAll(e => e.map(x => x.getAttribute('aria-label')).join())).includes('45678912'), 'ni se puede abrir para editar'); const d = await guardar(p, 'r3b-despues.pdf'); ok(!rastros(d, '45678912').length && /Juan Perez Soto/.test(todo(d)), 'el dato no queda en el archivo');
   const q = await nueva(await f()); await abrirBloque(q, 'Primera'); await fin(q, ' Fin'); await censurar(q, 60, 60, 420, 100); await q.keyboard.press('v'); await q.locator('.obj-texto').first().dblclick({ force: true }); await q.waitForTimeout(250); ok(await q.locator('.texto-editable').count() === 0, 'un texto ya editado tampoco se reescribe con una zona encima'); const e = await guardar(q, 'r3b-despues2.pdf'); ok(!rastros(e, '45678912').length, 'y el dato tampoco queda');
 });

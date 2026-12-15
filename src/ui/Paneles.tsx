@@ -42,7 +42,7 @@ export function Cabecera() {
       {hay && <div className={`archivo${ed.guardado ? "" : " pendiente"}`}><strong title={ed.doc.nombre}>{ed.doc.nombre || 'Documento'}</strong><small>{!ed.guardado ? "Cambios sin guardar" : ed.estado.pasado.length ? "Todo guardado" : "Sin cambios"}</small></div>}
       <span className="sep" />
       <div className="grupo">
-        <button className="btn btn-icono" onClick={() => ed.despachar({ t: 'deshacer' })} disabled={!ed.estado.pasado.length} title="Deshacer (Ctrl+Z)" aria-label="Deshacer"><Icono n="deshacer" /></button>
+        <button className="btn btn-icono" onClick={() => ed.despachar({ t: 'deshacer' })} disabled={!ed.estado.pasado.length && !ed.estado.base} title="Deshacer (Ctrl+Z)" aria-label="Deshacer"><Icono n="deshacer" /></button>
         <button className="btn btn-icono" onClick={() => ed.despachar({ t: 'rehacer' })} disabled={!ed.estado.futuro.length} title="Rehacer (Ctrl+Y)" aria-label="Rehacer"><Icono n="rehacer" /></button>
       </div>
       <span className="espacio" />
@@ -152,6 +152,13 @@ export function Miniaturas() {
   const ed = useEditor();
   const objsDe = usePorPagina(ed.doc.objetos), zonasDe = usePorPagina(ed.doc.quitar), ref = useRef<HTMLElement>(null);
   const indice = useIndice(ed.doc.paginas), [verIndice, setVerIndice] = useState(false), enIndice = verIndice && indice.length > 0;
+  const [abiertas, setAbiertas] = useState(false), boton = useRef<HTMLButtonElement>(null); // en pantallas angostas el panel se abre por encima
+  useEffect(() => {
+    if (!abiertas) return; const l = ref.current!; (l.querySelector<HTMLElement>('[role="tab"][aria-selected="true"], .mini[aria-current="true"]') ?? l).focus();
+    l.querySelector('.mini[aria-current="true"]')?.scrollIntoView({ block: 'center' });
+    const f = (e: PointerEvent) => { const t = e.target as Node; if (!l.contains(t) && !boton.current?.contains(t)) setAbiertas(false); };
+    document.addEventListener('pointerdown', f, true); return () => document.removeEventListener('pointerdown', f, true);
+  }, [abiertas]);
   useEffect(() => { // la miniatura de la página actual siempre a la vista
     const l = ref.current, m = l?.querySelector<HTMLElement>('.mini[aria-current="true"]'); if (!l || !m || l.contains(document.activeElement)) return;
     const a = m.getBoundingClientRect(), b = l.getBoundingClientRect();
@@ -162,7 +169,10 @@ export function Miniaturas() {
     e.preventDefault(); ed.irAPagina(a); ref.current!.querySelectorAll<HTMLElement>('.mini')[a].focus();
   };
   return (
-    <aside ref={ref} className="miniaturas" aria-label="Páginas del documento">
+    <>
+    <button ref={boton} className="btn btn-borde abrir-mini" aria-expanded={abiertas} onClick={() => setAbiertas(a => !a)}><Icono n="paginas" peque />{indice.length ? 'Páginas e índice' : 'Páginas'}</button>
+    <aside ref={ref} className={`miniaturas${abiertas ? ' abiertas' : ''}`} aria-label="Páginas del documento" onClick={e => { if (abiertas && (e.target as HTMLElement).closest('.mini, .indice button')) setAbiertas(false); }}
+      onKeyDown={e => { if (abiertas && e.key === 'Escape') { e.stopPropagation(); setAbiertas(false); boton.current?.focus(); } }}>
       {indice.length ? <div className="segmentado mini-pestanas" role="tablist" aria-label="Qué mostrar" onKeyDown={flechas}>
         <button role="tab" aria-selected={!enIndice} onClick={() => setVerIndice(false)}>Páginas</button><button role="tab" aria-selected={enIndice} onClick={() => setVerIndice(true)}>Índice</button></div>
         : <h2>Páginas <span>{ed.doc.paginas.length}</span></h2>}
@@ -171,7 +181,7 @@ export function Miniaturas() {
           <Miniatura p={p} objetos={objsDe(p.id)} zonas={zonasDe(p.id)} /><span>{i + 1}</span>
         </button>))}
       {!enIndice && <button className="btn btn-borde mini-agregar" onClick={() => ed.elegirArchivos(true)}><Icono n="mas" peque />Añadir PDF o imágenes</button>}
-    </aside>
+    </aside></>
   );
 }
 
@@ -265,7 +275,8 @@ export function Propiedades() {
   useEffect(() => alCambiarMotor(setMotor), []);
   if (!doc.paginas.length) return <aside className="props" aria-label="Propiedades" />;
   const sel = doc.objetos.filter(o => seleccion.includes(o.id));
-  const cambiar = (o: Obj, c: Partial<Obj>) => ed.despachar({ t: 'cambiar', id: o.id, cambios: c });
+  // Mientras se escribe un texto nuevo, el estilo forma parte del mismo paso del historial.
+  const cambiar = (o: Obj, c: Partial<Obj>) => ed.despachar({ t: 'cambiar', id: o.id, cambios: c, sinHistorial: ed.editando === o.id && o.tipo === 'texto' && !o.deOriginal });
   // Cambios continuos (deslizadores, escribir un número): se ven al momento y cuentan como un solo paso al terminar.
   const vivo = (o: Obj, c: Partial<Obj>) => ed.despachar({ t: 'cambiar', id: o.id, cambios: c, sinHistorial: true });
   const fin = () => ed.despachar({ t: 'confirmar' });

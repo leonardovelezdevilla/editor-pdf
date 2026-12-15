@@ -5,6 +5,7 @@ import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { EstiloTexto, Pagina, Rect } from './tipos';
 import { nuevoId } from './tipos';
+import { EN_CLAUDE, FabricaRecursos } from './entorno';
 import { fuenteParecida, nombreLegible, type DatosFuente } from './fuentes';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -25,7 +26,8 @@ export async function abrirPdf(bytes: Uint8Array, nombre: string, contrasena?: s
   const tarea = pdfjs.getDocument({
     data: bytes.slice(), password: contrasena, fontExtraProperties: true,
     cMapUrl: RECURSOS + 'cmaps/', cMapPacked: true, standardFontDataUrl: RECURSOS + 'standard_fonts/',
-    wasmUrl: RECURSOS + 'wasm/', iccUrl: RECURSOS + 'iccs/'
+    wasmUrl: RECURSOS + 'wasm/', iccUrl: RECURSOS + 'iccs/',
+    ...(EN_CLAUDE ? { useWorkerFetch: false, BinaryDataFactory: FabricaRecursos as any } : {})
   });
   let pdf: PDFDocumentProxy;
   try { pdf = await tarea.promise; }

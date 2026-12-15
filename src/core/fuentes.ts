@@ -1,6 +1,7 @@
 /* Catálogo de fuentes. Todas viajan con la app (mismo origen), así funcionan en equipos bloqueados y sin conexión.
    Las «gemelas» tienen las mismas medidas que las fuentes comerciales más comunes (Arial, Times, Calibri, Cambria, Georgia, Courier),
    así un texto reescrito ocupa lo mismo que el original. */
+import { EN_CLAUDE, traerRecurso } from './entorno';
 
 export type Variante = '00' | '10' | '01' | '11'; // negrita, cursiva
 export interface DefFuente {
@@ -55,19 +56,22 @@ export function familiaCss(id: string): string {
 
 const registradas = new Set<string>();
 const cargas = new Map<string, Promise<void>>();
+const empaquetadas = new Map<string, Promise<void>[]>();
 function registrar(id: string) {
   if (registradas.has(id) || typeof document === 'undefined') return;
   registradas.add(id);
   for (const v of ['00', '10', '01', '11'] as Variante[]) {
     const url = urlFuente(id, v); if (!url) continue;
-    document.fonts.add(new FontFace(`pdf-${id}`, `url("${url}") format("woff")`, { weight: v[0] === '1' ? '700' : '400', style: v[1] === '1' ? 'italic' : 'normal' }));
+    const rasgos = { weight: v[0] === '1' ? '700' : '400', style: v[1] === '1' ? 'italic' : 'normal' };
+    if (EN_CLAUDE) empaquetadas.set(id, [...(empaquetadas.get(id) ?? []), traerRecurso(url).then(b => { document.fonts.add(new FontFace(`pdf-${id}`, b as BufferSource, rasgos)); }).catch(() => {})]);
+    else document.fonts.add(new FontFace(`pdf-${id}`, `url("${url}") format("woff")`, rasgos));
   }
 }
 /** Espera a que la fuente esté lista en pantalla (para medir bien el texto). */
 export function cargarFuente(id: string): Promise<void> {
   const d = defFuente(id); if (d.estandar) return Promise.resolve();
   registrar(d.id);
-  if (!cargas.has(d.id)) cargas.set(d.id, Promise.all([`400 12px "pdf-${d.id}"`, `700 12px "pdf-${d.id}"`, `italic 400 12px "pdf-${d.id}"`, `italic 700 12px "pdf-${d.id}"`].map(f => document.fonts.load(f))).then(() => {}, () => {}));
+  if (!cargas.has(d.id)) cargas.set(d.id, Promise.all(empaquetadas.get(d.id) ?? []).then(() => Promise.all([`400 12px "pdf-${d.id}"`, `700 12px "pdf-${d.id}"`, `italic 400 12px "pdf-${d.id}"`, `italic 700 12px "pdf-${d.id}"`].map(f => document.fonts.load(f)))).then(() => {}, () => {}));
   return cargas.get(d.id)!;
 }
 
@@ -75,8 +79,7 @@ const bytes = new Map<string, Promise<Uint8Array>>();
 /** Bytes de la fuente para incrustarla en el PDF. */
 export function bytesFuente(id: string, v: Variante): Promise<Uint8Array> {
   const url = urlFuente(id, v); if (!url) return Promise.reject(new Error('Fuente no disponible'));
-  if (!bytes.has(url)) bytes.set(url, fetch(url).then(r => { if (!r.ok) throw new Error('No se pudo cargar la fuente'); return r.arrayBuffer(); }).then(b => new Uint8Array(b))
-    .catch(e => { bytes.delete(url); throw e; }));
+  if (!bytes.has(url)) bytes.set(url, traerRecurso(url).catch(e => { bytes.delete(url); throw e; }));
   return bytes.get(url)!;
 }
 

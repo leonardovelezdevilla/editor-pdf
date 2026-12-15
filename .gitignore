@@ -3,3 +3,5 @@ dist
 *.log
 public/pdfjs
 tests/salida
+dist-claude
+.impeccable/hook.cache.json

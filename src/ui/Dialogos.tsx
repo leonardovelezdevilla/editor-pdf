@@ -5,7 +5,9 @@ import { Icono } from './Icono';
 import { Colores } from './Paneles';
 import { canvasARecurso, importarImagen } from '../core/recursos';
 import { cifrar, comprimir } from '../core/motor';
-import { exportarDocumento } from '../core/exportar';
+import { exportarDocumento, ErrorExportar } from '../core/exportar';
+import { EN_CLAUDE, ErrorGuardar, guardarAjuste, guardarArchivo, leerAjuste } from '../core/entorno';
+import { crearZip } from '../core/zip';
 import { abrirPdf, renderizar, olvidarArchivo } from '../core/pdf';
 import { ESTILO_TEXTO, nuevoId, type Obj, type ObjTexto } from '../core/tipos';
 import { altoTexto } from './texto';
@@ -26,13 +28,13 @@ function Dialogo({ titulo, children, pie, ancho = 460, alCerrar }: { titulo: str
 }
 
 /* ---------------- Firma ---------------- */
-const CLAVE_FIRMAS = 'editor-pdf-firmas';
+const CLAVE_FIRMAS = 'firmas';
 function FirmaDialogo() {
   const ed = useEditor();
   const [modo, setModo] = useState<'dibujar' | 'escribir' | 'imagen'>('dibujar');
   const [texto, setTexto] = useState('');
   const [color, setColor] = useState('#1f2f8a');
-  const [guardadas, setGuardadas] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(CLAVE_FIRMAS) || '[]'); } catch { return []; } });
+  const [guardadas, setGuardadas] = useState<string[]>(() => { try { return JSON.parse(leerAjuste(CLAVE_FIRMAS) || '[]'); } catch { return []; } });
   const [recordar, setRecordar] = useState(true);
   const lienzo = useRef<HTMLCanvasElement>(null);
   const trazando = useRef(false); const hayTrazo = useRef(false);
@@ -57,7 +59,7 @@ function FirmaDialogo() {
     }
     const rec = recortar(c);
     const url = rec.toDataURL('image/png');
-    if (recordar && !dataUrl) { const g = [url, ...guardadas.filter(x => x !== url)].slice(0, 4); localStorage.setItem(CLAVE_FIRMAS, JSON.stringify(g)); }
+    if (recordar && !dataUrl) { const g = [url, ...guardadas.filter(x => x !== url)].slice(0, 4); if (!guardarAjuste(CLAVE_FIRMAS, JSON.stringify(g))) ed.avisar('La firma se añadió, pero este navegador no deja recordarla.', 'info'); }
     const id = await canvasARecurso(rec);
     prepararSello(id, rec.width, rec.height);
   }
@@ -77,7 +79,7 @@ function FirmaDialogo() {
     <Dialogo titulo="Añadir firma" ancho={560} pie={<><button className="btn" onClick={() => ed.setDialogo(null)}>Cancelar</button><button className="btn btn-primario" onClick={() => (modo === 'imagen' ? subir() : colocar())}><Icono n="check" />Colocar firma</button></>}>
       {guardadas.length > 0 && <div className="campo"><span>Firmas guardadas en este navegador</span><div className="firmas-guardadas">
         {guardadas.map((g, i) => <div key={i} className="firma-g"><button className="btn btn-borde" onClick={() => colocar(g)} aria-label={`Usar firma guardada ${i + 1}`}><img src={g} alt="" /></button>
-          <button className="btn btn-icono" aria-label="Olvidar esta firma" onClick={() => { const n = guardadas.filter(x => x !== g); setGuardadas(n); localStorage.setItem(CLAVE_FIRMAS, JSON.stringify(n)); }}><Icono n="cerrar" peque /></button></div>)}
+          <button className="btn btn-icono" aria-label="Olvidar esta firma" onClick={() => { const n = guardadas.filter(x => x !== g); setGuardadas(n); guardarAjuste(CLAVE_FIRMAS, JSON.stringify(n)); }}><Icono n="cerrar" peque /></button></div>)}
       </div></div>}
       <div className="segmentado ancho" role="tablist">
         {(['dibujar', 'escribir', 'imagen'] as const).map(m => <button key={m} role="tab" aria-selected={modo === m} onClick={() => setModo(m)}>{{ dibujar: 'Dibujar', escribir: 'Escribir', imagen: 'Subir imagen' }[m]}</button>)}
@@ -200,14 +202,15 @@ function HerramientasDialogo() {
       const { bytes } = await exportarDocumento(ed.doc);
       const { archivo: a } = await abrirPdf(bytes, 'tmp', undefined, 'tmp-imagenes');
       const base = (ed.doc.nombre || 'documento').replace(/\.pdf$/i, '');
+      const imagenes: { nombre: string; bytes: Uint8Array }[] = [], cifras = String(a.pdf.numPages).length;
       for (let i = 1; i <= a.pdf.numPages; i++) {
         const pg = await a.pdf.getPage(i); const c = document.createElement('canvas'); await renderizar(pg, c, 2).promise;
         const blob: Blob = await new Promise(r => c.toBlob(x => r(x!), 'image/png'));
-        const l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = `${base}-pagina-${i}.png`; l.click(); await new Promise(r => setTimeout(r, 250));
+        imagenes.push({ nombre: `${base}-pagina-${String(i).padStart(cifras, '0')}.png`, bytes: new Uint8Array(await blob.arrayBuffer()) }); c.width = c.height = 0;
       }
-      olvidarArchivo('tmp-imagenes');
-      ed.avisar('Imágenes guardadas en Descargas.');
-    } catch { ed.avisar('No se pudieron crear las imágenes.', 'error'); } finally { ed.setOcupado(null); }
+      const una = imagenes.length === 1;
+      if (await guardarArchivo(una ? new Blob([imagenes[0].bytes as BlobPart], { type: 'image/png' }) : crearZip(imagenes), una ? imagenes[0].nombre : `${base}-imagenes.zip`)) ed.avisar(una ? 'Imagen guardada.' : `${imagenes.length} imágenes guardadas en un archivo ZIP.`);
+    } catch (e) { ed.avisar(e instanceof ErrorExportar || e instanceof ErrorGuardar ? e.message : 'No se pudieron crear las imágenes.', 'error'); } finally { olvidarArchivo('tmp-imagenes'); ed.setOcupado(null); }
   };
   const items: [string, string, string, () => void][] = [
     ['tapar', 'Tapar con blanco', 'Cubre texto o manchas con un recuadro blanco.', ir(() => ed.setHerramienta('tapar'))],
@@ -216,8 +219,8 @@ function HerramientasDialogo() {
     ['numeral', 'Numerar páginas', 'Números, encabezado o pie en cada página.', ir(() => ed.setDialogo({ tipo: 'numerar' }))],
     ['comprimir', 'Comprimir', 'Guarda una copia más liviana.', ir(comprimirPdf)],
     ['candado', 'Proteger con contraseña', 'Guarda una copia cifrada.', ir(() => ed.setDialogo({ tipo: 'proteger' }))],
-    ['imagen', 'Guardar páginas como imágenes', 'Una imagen PNG por página.', ir(aImagenes)],
-    ['imprimir', 'Imprimir', 'Imprime el documento con tus cambios.', ir(ed.imprimir)],
+    ['imagen', 'Guardar páginas como imágenes', 'Una imagen PNG por página, juntas en un ZIP.', ir(aImagenes)],
+    ...(EN_CLAUDE ? [] : [['imprimir', 'Imprimir', 'Imprime el documento con tus cambios.', ir(ed.imprimir)] as [string, string, string, () => void]]),
     ['unir', 'Unir con otros PDF', 'Añade páginas de otros archivos al final.', ir(() => ed.elegirArchivos(true))],
     ['paginas', 'Organizar páginas', 'Ordenar, girar, eliminar, extraer y dividir.', ir(() => ed.setVista('paginas'))]
   ];

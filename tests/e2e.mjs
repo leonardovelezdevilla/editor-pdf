@@ -12,7 +12,7 @@ const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: 1366, height: 768 }, acceptDownloads: true });
 const p = await ctx.newPage();
 const errores = []; p.on('pageerror', e => errores.push(e.message)); p.on('console', m => m.type() === 'error' && errores.push(m.text()));
-await p.addInitScript(() => { delete window.showSaveFilePicker; localStorage.setItem('tema', 'claro'); });
+await p.addInitScript(() => { delete window.showSaveFilePicker; localStorage.setItem('editor-pdf-tema', 'claro'); });
 await p.goto(URL);
 await p.screenshot({ path: `${OUT}/01-inicio.png` });
 

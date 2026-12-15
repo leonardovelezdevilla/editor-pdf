@@ -9,6 +9,7 @@ import { ErrorExportar, exportarDocumento } from '../core/exportar';
 import { guardarCopia, leerCopia, borrarCopia, type Copia } from '../core/autoguardado';
 import { descifrar, iniciarMotor } from '../core/motor';
 import { cargarFuente } from '../core/fuentes';
+import { EN_CLAUDE, ErrorGuardar, guardarAjuste, guardarArchivo, leerAjuste } from '../core/entorno';
 import { ENTERA, enderezar, recortada } from '../core/geometria';
 import { RELLENO_INICIAL, type Relleno } from '../core/relleno';
 
@@ -86,12 +87,12 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const [estiloNuevo, setEstiloNuevo] = useState<EstiloTexto>(ESTILO_TEXTO);
   const [tinta, setTinta] = useState({ color: '#c62828', grosor: 2 });
   const [colorMarca, setColorMarca] = useState('#ffd400');
-  const [imitarCercano, setImitarCercanoE] = useState(() => localStorage.getItem('imitar') !== 'no');
-  const setImitarCercano = useCallback((v: boolean) => { localStorage.setItem('imitar', v ? 'si' : 'no'); setImitarCercanoE(v); }, []);
+  const [imitarCercano, setImitarCercanoE] = useState(() => leerAjuste('imitar') !== 'no');
+  const setImitarCercano = useCallback((v: boolean) => { guardarAjuste('imitar', v ? 'si' : 'no'); setImitarCercanoE(v); }, []);
   const [cuentagotas, setCuentagotas] = useState<string | null>(null);
   const [sello, setSello] = useState<{ recurso: string; w: number; h: number } | null>(null);
-  const [relleno, setRellenoS] = useState<Relleno>(() => { try { return { ...RELLENO_INICIAL, ...JSON.parse(localStorage.getItem('relleno') || '{}') }; } catch { return RELLENO_INICIAL; } });
-  const setRelleno = useCallback((r: Relleno) => { setRellenoS(r); try { localStorage.setItem('relleno', JSON.stringify(r)); } catch { /* sin almacenamiento */ } }, []);
+  const [relleno, setRellenoS] = useState<Relleno>(() => { try { return { ...RELLENO_INICIAL, ...JSON.parse(leerAjuste('relleno') || '{}') }; } catch { return RELLENO_INICIAL; } });
+  const setRelleno = useCallback((r: Relleno) => { setRellenoS(r); guardarAjuste('relleno', JSON.stringify(r)); }, []);
   const [copiados, setCopiados] = useState<Obj[]>([]);
   const vecesPegado = useRef(0);
   const [menu, setMenu] = useState<Menu | null>(null);
@@ -291,24 +292,19 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       if (op.transformar) bytes = await op.transformar(bytes);
       const nombre = op.nombre ?? (d.nombre ? d.nombre.replace(/(\.pdf)?$/i, '-editado.pdf') : 'documento-editado.pdf');
       const blob = new Blob([bytes as BlobPart], { type: 'application/pdf' });
-      const w = window as any;
-      if (w.showSaveFilePicker) {
-        try {
-          const h = await w.showSaveFilePicker({ suggestedName: nombre, types: [{ description: 'Documento PDF', accept: { 'application/pdf': ['.pdf'] } }] });
-          const s = await h.createWritable(); await s.write(blob); await s.close();
-        } catch (e: any) { if (e?.name === 'AbortError') return; descargar(blob, nombre); }
-      } else descargar(blob, nombre);
+      if (!(await guardarArchivo(blob, nombre))) return;
       if (!op.paginas) {
         setVersionGuardada(e.version); versionGuardadaRef.current = e.version;
         if (miCopia.current) { miCopia.current = false; borrarCopia(); } // ya está en un archivo: no se deja copia en el equipo
       }
       av.forEach(a => avisar(a, 'info'));
       avisar(`Guardado: «${nombre}» (${(bytes.length / 1024 / 1024).toFixed(2)} MB)`);
-    } catch (e) { console.error(e); avisar(e instanceof ErrorExportar ? e.message : 'No se pudo generar el PDF. Tus cambios siguen aquí; prueba de nuevo.', 'error'); }
+    } catch (e) { console.error(e); avisar(e instanceof ErrorExportar || e instanceof ErrorGuardar ? e.message : 'No se pudo generar el PDF. Tus cambios siguen aquí; prueba de nuevo.', 'error'); }
     finally { setOcupado(null); }
   }, [avisar, generar, terminarEdicion]);
 
   const imprimir = useCallback(async () => {
+    if (EN_CLAUDE) { avisar('Claude no deja imprimir desde aquí. Guarda el PDF, ábrelo e imprime desde allí.', 'info'); return; }
     const e = terminarEdicion();
     setOcupado('Preparando para imprimir…');
     try {
@@ -394,11 +390,6 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const vivo = useMemo(() => new Proxy({} as Ctx, { get: (_, k) => valorRef.current[k as keyof Ctx] }), []);
 
   return <C.Provider value={valor}><V.Provider value={vivo}>{children}</V.Provider></C.Provider>;
-}
-
-function descargar(blob: Blob, nombre: string) {
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre;
-  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
 
 export { archivo };

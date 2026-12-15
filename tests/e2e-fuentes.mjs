@@ -7,7 +7,7 @@ const URL = process.env.URL || 'http://localhost:4173/'; const OUT = 'tests/sali
 const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' + m); if (!c) process.exitCode = 1; };
 const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 1366, height: 768 }, acceptDownloads: true }); const p = await ctx.newPage();
 const errores = []; p.on('pageerror', e => errores.push(e.message));
-await p.addInitScript(() => { delete window.showSaveFilePicker; localStorage.setItem('tema', 'claro'); });
+await p.addInitScript(() => { delete window.showSaveFilePicker; localStorage.setItem('editor-pdf-tema', 'claro'); });
 await p.goto(URL);
 const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('text=Elegir PDF')]); await fc.setFiles('tests/muestras/fuentes.pdf');
 await p.waitForSelector('.pagina canvas'); await p.waitForTimeout(600);

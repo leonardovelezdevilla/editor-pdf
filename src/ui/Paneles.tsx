@@ -1,4 +1,5 @@
 /* Cabecera, riel de herramientas, miniaturas, propiedades y lienzo (distribución elegida: opción A). */
+import { guardarAjuste } from '../core/entorno';
 import { memo, useEffect, useRef, useState } from 'react';
 import { destino, useEditor } from './Editor';
 import { Icono } from './Icono';
@@ -27,7 +28,7 @@ export function Cabecera() {
     window.addEventListener('keydown', f); return () => window.removeEventListener('keydown', f);
   }, [hay]);
   const [tema, setTema] = useState(() => document.documentElement.dataset.tema || '');
-  const cambiarTema = () => { const t = tema === 'oscuro' ? 'claro' : 'oscuro'; document.documentElement.dataset.tema = t; localStorage.setItem('tema', t); setTema(t); };
+  const cambiarTema = () => { const t = tema === 'oscuro' ? 'claro' : 'oscuro'; document.documentElement.dataset.tema = t; guardarAjuste('tema', t); setTema(t); };
   const b = ed.busqueda;
   return (
     <header className="cabecera">

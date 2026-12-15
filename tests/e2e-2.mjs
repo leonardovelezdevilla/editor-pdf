@@ -13,7 +13,7 @@ async function nueva(opts = {}) {
   const ctx = await b.newContext({ viewport: { width: 1366, height: 768 }, acceptDownloads: true });
   const p = await ctx.newPage(); p.errores = [];
   p.on('pageerror', e => p.errores.push(e.message));
-  await p.addInitScript(() => { delete window.showSaveFilePicker; localStorage.setItem('tema', 'claro'); });
+  await p.addInitScript(() => { delete window.showSaveFilePicker; localStorage.setItem('editor-pdf-tema', 'claro'); });
   if (opts.bloqueada) {
     // Simula un filtro corporativo: todo lo que no sea el propio sitio se bloquea, y además el WASM.
     await ctx.route('**/*', r => { const u = r.request().url(); if (!u.startsWith(URL) || (opts.sinWasm && u.endsWith('.wasm'))) { p.bloqueadas = (p.bloqueadas || 0) + 1; return r.abort(); } return r.continue(); });

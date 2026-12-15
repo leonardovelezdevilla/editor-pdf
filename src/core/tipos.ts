@@ -4,7 +4,8 @@
 
 export type Rect = { x: number; y: number; w: number; h: number };
 
-export type Fuente = 'sans' | 'serif' | 'mono';
+/** Id de una fuente del catálogo (src/core/fuentes.ts). 'sans', 'serif' y 'mono' son las estándar del PDF. */
+export type Fuente = string;
 
 export interface EstiloTexto {
   fuente: Fuente;
@@ -13,6 +14,8 @@ export interface EstiloTexto {
   negrita: boolean;
   cursiva: boolean;
   alinear: 'left' | 'center' | 'right';
+  /** Nombre de la fuente original que se imita (solo informativo). */
+  original?: string;
 }
 
 interface ObjBase extends Rect { id: string; pagina: string }

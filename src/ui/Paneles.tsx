@@ -7,7 +7,8 @@ import { paginaPdf, renderizar } from '../core/pdf';
 import { recurso, importarImagen } from '../core/recursos';
 import { estadoMotor, alCambiarMotor } from '../core/motor';
 import type { Herramienta, Obj, ObjTexto, Pagina, EstiloTexto } from '../core/tipos';
-import { NOMBRE_FUENTE, altoTexto } from './texto';
+import { nombreFuente, altoTexto } from './texto';
+import { FUENTES, GRUPOS as GRUPOS_FUENTE, defFuente, familiaCss, cargarFuente } from '../core/fuentes';
 
 export const COLORES = ['#1a1a1a', '#2f4bd1', '#c62828', '#1d7444', '#e65100', '#6a1b9a', '#ffffff'];
 export const COLORES_MARCA = ['#ffd400', '#7ee787', '#7cc7ff', '#ff9ecb', '#ffb86b', '#c62828'];
@@ -153,9 +154,11 @@ export function Colores({ valor, poner, etiqueta, sinBlanco, paleta = COLORES }:
   </div></div>;
 }
 
-function EstiloTextoControles({ e, poner }: { e: EstiloTexto; poner: (c: Partial<EstiloTexto>) => void }) {
+function EstiloTextoControles({ e, poner, extra }: { e: EstiloTexto; poner: (c: Partial<EstiloTexto>) => void; extra?: React.ReactNode }) {
   return <>
-    <label className="campo"><span>Fuente</span><select value={e.fuente} onChange={x => poner({ fuente: x.target.value as any })}>{(['sans', 'serif', 'mono'] as const).map(f => <option key={f} value={f}>{NOMBRE_FUENTE[f]}</option>)}</select></label>
+    <SelectorFuente valor={e.fuente} poner={f => poner({ fuente: f, original: undefined })} />
+    {e.original && <p className="ayuda imita">Imita la fuente original <strong>{e.original}</strong>{defFuente(e.fuente).como || defFuente(e.fuente).estandar ? '' : ' (la más parecida disponible)'}.</p>}
+    {extra}
     <div className="fila">
       <label className="campo crece"><span>Tamaño</span><input type="number" min={4} max={200} step={0.5} value={e.tam} onChange={x => +x.target.value > 0 && poner({ tam: +x.target.value })} /></label>
       <div className="campo"><span>Estilo</span><div className="fila apretada">
@@ -169,6 +172,41 @@ function EstiloTextoControles({ e, poner }: { e: EstiloTexto; poner: (c: Partial
     </div></div>
     <Colores valor={e.color} poner={c => poner({ color: c })} etiqueta="Color" />
   </>;
+}
+
+/* Selector de fuente: lista agrupada, cada nombre escrito con su propia letra. */
+function SelectorFuente({ valor, poner }: { valor: string; poner: (f: string) => void }) {
+  const [abierto, setAbierto] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const lista = useRef<HTMLUListElement>(null);
+  useEffect(() => { if (abierto) { FUENTES.forEach(f => cargarFuente(f.id)); lista.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus(); } }, [abierto]);
+  useEffect(() => {
+    if (!abierto) return;
+    const fuera = (ev: PointerEvent) => { if (!ref.current?.contains(ev.target as Node)) setAbierto(false); };
+    document.addEventListener('pointerdown', fuera); return () => document.removeEventListener('pointerdown', fuera);
+  }, [abierto]);
+  const elegir = (id: string) => { poner(id); setAbierto(false); ref.current?.querySelector<HTMLElement>('.fuente-btn')?.focus(); };
+  const teclas = (ev: React.KeyboardEvent) => {
+    const items = [...lista.current!.querySelectorAll<HTMLElement>('[role="option"]')]; const i = items.indexOf(document.activeElement as HTMLElement);
+    if (ev.key === 'ArrowDown') { ev.preventDefault(); items[Math.min(items.length - 1, i + 1)]?.focus(); }
+    else if (ev.key === 'ArrowUp') { ev.preventDefault(); items[Math.max(0, i - 1)]?.focus(); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); setAbierto(false); ref.current?.querySelector<HTMLElement>('.fuente-btn')?.focus(); }
+    ev.stopPropagation();
+  };
+  const d = defFuente(valor);
+  return <div className="campo fuente-sel" ref={ref}>
+    <span id="et-fuente">Fuente</span>
+    <button className="fuente-btn" aria-haspopup="listbox" aria-expanded={abierto} aria-labelledby="et-fuente" onClick={() => setAbierto(a => !a)} onMouseDown={x => x.preventDefault()}>
+      <span style={{ fontFamily: familiaCss(d.id) }}>{d.nombre}</span>{d.como && <small>como {d.como}</small>}<Icono n="abajo" peque />
+    </button>
+    {abierto && <ul className="fuente-lista" role="listbox" aria-labelledby="et-fuente" ref={lista} onKeyDown={teclas}>
+      {GRUPOS_FUENTE.map(g => <li key={g} role="presentation"><span className="fuente-grupo">{g}</span>
+        <ul role="group" aria-label={g}>{FUENTES.filter(f => f.grupo === g).map(f =>
+          <li key={f.id} role="option" tabIndex={-1} aria-selected={f.id === valor} onMouseDown={x => x.preventDefault()} onClick={() => elegir(f.id)} onKeyDown={x => { if (x.key === 'Enter' || x.key === ' ') { x.preventDefault(); elegir(f.id); } }}>
+            <span style={{ fontFamily: familiaCss(f.id) }}>{f.nombre}</span>{f.como && <small>como {f.como}</small>}
+          </li>)}</ul></li>)}
+    </ul>}
+  </div>;
 }
 
 /* ---------------- Propiedades ---------------- */
@@ -201,7 +239,9 @@ export function Propiedades() {
       case 'texto': cont = <>
         <h2>Texto</h2>
         {o.deOriginal && <p className="ayuda">Texto del documento. Al guardar, el original se borra y queda este en su lugar.</p>}
-        <EstiloTextoControles e={o.estilo} poner={c => { const estilo = { ...o.estilo, ...c }; cambiar(o, { estilo, h: altoTexto({ ...(o as ObjTexto), estilo }) } as any); }} />
+        <EstiloTextoControles e={o.estilo} poner={c => { const estilo = { ...o.estilo, ...c }; cambiar(o, { estilo, h: altoTexto({ ...(o as ObjTexto), estilo }) } as any);
+          if (c.fuente) cargarFuente(c.fuente).then(() => ed.despachar({ t: 'cambiar', id: o.id, cambios: { h: altoTexto({ ...(o as ObjTexto), estilo }) }, sinHistorial: true })); }}
+          extra={<button className={`btn btn-borde${ed.cuentagotas === o.id ? ' activo' : ''}`} aria-pressed={ed.cuentagotas === o.id} onClick={() => ed.setCuentagotas(ed.cuentagotas === o.id ? null : o.id)}><Icono n="cuentagotas" />{ed.cuentagotas === o.id ? 'Haz clic en un texto… (Esc cancela)' : 'Copiar estilo de otro texto'}</button>} />
         {o.angulo ? <label className="campo"><span>Opacidad</span><input type="range" min={0.05} max={1} step={0.05} value={o.opacidad ?? 1} onChange={e => cambiar(o, { opacidad: +e.target.value } as any)} /></label> : null}
         <button className="btn btn-borde" onClick={() => ed.setEditando(o.id)}><Icono n="editar" />Escribir</button>
         <Acciones /></>; break;
@@ -240,7 +280,10 @@ export function Propiedades() {
       {['rect', 'elipse', 'linea', 'flecha'].includes(h) && <div className="segmentado ancho" role="radiogroup" aria-label="Forma">
         {(['rect', 'elipse', 'linea', 'flecha'] as const).map(x => <button key={x} role="radio" aria-checked={h === x} aria-label={NOMBRE_H[x]} title={NOMBRE_H[x]} onClick={() => ed.setHerramienta(x)}><Icono n={x === 'rect' ? 'forma' : x} /></button>)}</div>}
       {['dibujar', 'rect', 'elipse', 'linea', 'flecha'].includes(h) && <><Colores valor={ed.tinta.color} poner={c => ed.setTinta({ ...ed.tinta, color: c })} etiqueta="Color" sinBlanco /><Grosor valor={ed.tinta.grosor} poner={g => ed.setTinta({ ...ed.tinta, grosor: g })} /></>}
-      {h === 'texto' && <EstiloTextoControles e={ed.estiloNuevo} poner={c => ed.setEstiloNuevo({ ...ed.estiloNuevo, ...c })} />}
+      {h === 'texto' && <>
+        <label className="check-fila"><input type="checkbox" checked={ed.imitarCercano} onChange={e => ed.setImitarCercano(e.target.checked)} />Imitar el texto de al lado (fuente, tamaño y color)</label>
+        <p className="ayuda">{ed.imitarCercano ? 'Al hacer clic junto a un texto del PDF, el nuevo texto copiará su estilo. Si no hay texto cerca, se usa el de abajo.' : 'Se usará este estilo:'}</p>
+        <EstiloTextoControles e={ed.estiloNuevo} poner={c => ed.setEstiloNuevo({ ...ed.estiloNuevo, ...c })} /></>}
     </>;
   }
   return (

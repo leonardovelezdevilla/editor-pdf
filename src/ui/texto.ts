@@ -1,23 +1,20 @@
-/* Tipografía del editor alineada con las fuentes estándar del PDF (Helvetica≈Arial, Times, Courier). */
-import type { EstiloTexto, Fuente, ObjTexto } from '../core/tipos';
+/* Tipografía del editor: misma fuente y mismas medidas que se usarán en el PDF. */
+import type { EstiloTexto, ObjTexto } from '../core/tipos';
 import { ajustarLineas, INTERLINEA } from '../core/exportar';
+import { familiaCss, defFuente } from '../core/fuentes';
 
-export const FAMILIA: Record<Fuente, string> = {
-  sans: 'Arial, Helvetica, "Liberation Sans", sans-serif',
-  serif: '"Times New Roman", Times, "Liberation Serif", serif',
-  mono: '"Courier New", Courier, "Liberation Mono", monospace'
-};
-export const NOMBRE_FUENTE: Record<Fuente, string> = { sans: 'Sin serifa (Helvetica)', serif: 'Con serifa (Times)', mono: 'Monoespaciada (Courier)' };
+export const nombreFuente = (id: string) => { const d = defFuente(id); return d.como ? `${d.nombre} (como ${d.como})` : d.nombre; };
 
 export const cssTexto = (e: EstiloTexto, zoom: number): React.CSSProperties => ({
-  fontFamily: FAMILIA[e.fuente], fontSize: e.tam * zoom, lineHeight: INTERLINEA, color: e.color,
+  fontFamily: familiaCss(e.fuente), fontSize: e.tam * zoom, lineHeight: INTERLINEA, color: e.color, fontKerning: 'none',
   fontWeight: e.negrita ? 700 : 400, fontStyle: e.cursiva ? 'italic' : 'normal', textAlign: e.alinear
 });
 
 let ctx: CanvasRenderingContext2D | null = null;
+export const fuenteCanvas = (e: EstiloTexto, tam = e.tam) => `${e.cursiva ? 'italic ' : ''}${e.negrita ? 700 : 400} ${tam}px ${familiaCss(e.fuente)}`;
 export function altoTexto(o: Pick<ObjTexto, 'texto' | 'estilo' | 'w'>): number {
   ctx ??= document.createElement('canvas').getContext('2d');
-  const e = o.estilo; ctx!.font = `${e.cursiva ? 'italic ' : ''}${e.negrita ? 700 : 400} ${e.tam}px ${FAMILIA[e.fuente]}`;
+  const e = o.estilo; ctx!.font = fuenteCanvas(e); (ctx as any).fontKerning = 'none';
   const n = ajustarLineas(o.texto, s => ctx!.measureText(s).width, o.w).length;
   return Math.max(1, n) * e.tam * INTERLINEA;
 }

@@ -7,6 +7,8 @@ import type { Documento, Obj, ObjTexto, EstiloTexto, Pagina, Quitar } from './ti
 import { archivo } from './pdf';
 import { recurso } from './recursos';
 import { redactarArchivo, estadoMotor, iniciarMotor, type Zona } from './motor';
+import fontkit from '@pdf-lib/fontkit';
+import { defFuente, bytesFuente, cargarFuente, familiaCss, type Variante } from './fuentes';
 
 export interface Resultado { bytes: Uint8Array; avisos: string[] }
 
@@ -37,15 +39,46 @@ const NOMBRES: Record<string, StandardFonts> = {
 export const BASE: Record<string, number> = { sans: 0.947, serif: 0.9375, mono: 0.867 };
 export const INTERLINEA = 1.2;
 
-async function fuente(doc: PDFDocument, cache: Map<string, PDFFont>, e: EstiloTexto) {
-  const k = `${e.fuente}${+e.negrita}${+e.cursiva}`;
-  if (!cache.has(k)) cache.set(k, await doc.embedFont(NOMBRES[k]));
-  return cache.get(k)!;
+interface FuentePdf { f: PDFFont; base: number }
+const RESPALDO: Record<string, string> = { 'Sin serifa': 'sans', 'Con serifa': 'serif', Monoespaciada: 'mono', Manuscrita: 'sans' };
+async function fuente(doc: PDFDocument, cache: Map<string, FuentePdf>, e: EstiloTexto, avisos: Set<string>): Promise<FuentePdf> {
+  const v = `${+e.negrita}${+e.cursiva}` as Variante; const d = defFuente(e.fuente);
+  const k = `${d.id}${v}`;
+  if (cache.has(k)) return cache.get(k)!;
+  let r: FuentePdf;
+  if (d.estandar) r = { f: await doc.embedFont(NOMBRES[k]), base: BASE[d.id] };
+  else {
+    try {
+      doc.registerFontkit(fontkit);
+      const f = await doc.embedFont(await bytesFuente(d.id, v), { subset: true });
+      r = { f, base: await baseCss(e) ?? baseFontkit(f) };
+    } catch {
+      avisos.add(`No se pudo cargar la fuente ${d.nombre}; se usó una estándar parecida.`);
+      return fuente(doc, cache, { ...e, fuente: RESPALDO[d.grupo] }, avisos);
+    }
+  }
+  cache.set(k, r); return r;
 }
+/* Línea base tal como la coloca el navegador (para que el PDF quede igual que en pantalla). */
+async function baseCss(e: EstiloTexto): Promise<number | null> {
+  if (typeof document === 'undefined') return null;
+  await cargarFuente(e.fuente);
+  const c = document.createElement('canvas').getContext('2d')!;
+  c.font = `${e.cursiva ? 'italic ' : ''}${e.negrita ? 700 : 400} 100px ${familiaCss(e.fuente)}`;
+  const m = c.measureText('Hg'); const a = m.fontBoundingBoxAscent, d = m.fontBoundingBoxDescent;
+  if (!a) return null;
+  return (INTERLINEA - (a + d) / 100) / 2 + a / 100;
+}
+function baseFontkit(f: PDFFont) { const asc = f.heightAtSize(100, { descender: false }) / 100, tot = f.heightAtSize(100) / 100; return (INTERLINEA - tot) / 2 + asc; }
 
 function limpiar(f: PDFFont, t: string, avisos: Set<string>) {
-  let s = '';
-  for (const ch of t) { try { f.encodeText(ch); s += ch; } catch { s += '?'; avisos.add(`Algunos caracteres (como «${ch}») no existen en las fuentes del PDF y se cambiaron por «?».`); } }
+  let s = ''; let juego: Set<number> | null = null;
+  try { juego = new Set(f.getCharacterSet()); } catch { /* fuente estándar */ }
+  for (const ch of t) {
+    let vale = true;
+    if (ch === '\n') vale = true; else if (juego) vale = juego.has(ch.codePointAt(0)!); else { try { f.encodeText(ch); } catch { vale = false; } }
+    if (vale) s += ch; else { s += '?'; avisos.add(`Algunos caracteres (como «${ch}») no existen en la fuente elegida y se cambiaron por «?».`); }
+  }
   return s;
 }
 
@@ -63,14 +96,14 @@ export function ajustarLineas(texto: string, medir: (s: string) => number, ancho
   return out;
 }
 
-async function dibujarTexto(doc: PDFDocument, pag: PDFPage, c: Caja, o: ObjTexto, cache: Map<string, PDFFont>, avisos: Set<string>) {
-  const f = await fuente(doc, cache, o.estilo); const tam = o.estilo.tam;
+async function dibujarTexto(doc: PDFDocument, pag: PDFPage, c: Caja, o: ObjTexto, cache: Map<string, FuentePdf>, avisos: Set<string>) {
+  const { f, base } = await fuente(doc, cache, o.estilo, avisos); const tam = o.estilo.tam;
   const lineas = ajustarLineas(limpiar(f, o.texto, avisos), s => f.widthOfTextAtSize(s, tam), o.w);
   const th = (o.angulo ?? 0) * Math.PI / 180, cx = o.x + o.w / 2, cy = o.y + o.h / 2;
   lineas.forEach((l, i) => {
     const ancho = f.widthOfTextAtSize(l, tam);
     const dx = o.estilo.alinear === 'center' ? (o.w - ancho) / 2 : o.estilo.alinear === 'right' ? o.w - ancho : 0;
-    let vx = o.x + dx, vy = o.y + tam * INTERLINEA * i + tam * BASE[o.estilo.fuente];
+    let vx = o.x + dx, vy = o.y + tam * INTERLINEA * i + tam * base;
     if (th) { const ux = vx - cx, uy = vy - cy; vx = cx + ux * Math.cos(th) - uy * Math.sin(th); vy = cy + ux * Math.sin(th) + uy * Math.cos(th); }
     const [x, y] = aPdf(c, vx, vy);
     pag.drawText(l, { x, y, size: tam, font: f, color: hexARgb(o.estilo.color), rotate: degrees(angulo(c) - (o.angulo ?? 0)), opacity: o.opacidad ?? 1 });
@@ -78,7 +111,7 @@ async function dibujarTexto(doc: PDFDocument, pag: PDFPage, c: Caja, o: ObjTexto
 }
 
 /* ---------- Objetos ---------- */
-async function dibujarObjeto(doc: PDFDocument, pag: PDFPage, c: Caja, o: Obj, cache: Map<string, PDFFont>, imgs: Map<string, any>, avisos: Set<string>) {
+async function dibujarObjeto(doc: PDFDocument, pag: PDFPage, c: Caja, o: Obj, cache: Map<string, FuentePdf>, imgs: Map<string, any>, avisos: Set<string>) {
   const rot = degrees(angulo(c));
   const [bx, by] = aPdf(c, o.x, o.y + o.h); // esquina inferior izquierda del objeto
   switch (o.tipo) {
@@ -212,7 +245,7 @@ export async function exportarDocumento(d: Documento, op: { aplanarFormulario?: 
   }
 
   // 3) Giro y objetos
-  const cache = new Map<string, PDFFont>(); const imgs = new Map<string, any>();
+  const cache = new Map<string, FuentePdf>(); const imgs = new Map<string, any>();
   const todos = [...d.objetos, ...objetosExtra];
   // los "tapar" van primero (debajo), las notas al final
   const orden = (o: Obj) => (o.tipo === 'tapar' ? 0 : o.tipo === 'nota' ? 2 : 1);
@@ -236,8 +269,15 @@ function cajaDe(pg: PDFPage, p: Pagina): Caja {
   return { x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + b.height, r: p.origen.tipo === 'pdf' ? p.rotPropia : 0 };
 }
 
+/* Sin motor, lo quitado se tapa. Las zonas de texto son finas (para que el borrado real no toque las líneas vecinas);
+   para taparlo hay que cubrir la línea completa, con acentos y colas de letras. */
+export function zonaParaTapar(q: Pick<Quitar, 'x' | 'y' | 'w' | 'h' | 'que'>) {
+  if (q.que !== 'texto') return { x: q.x, y: q.y, w: q.w, h: q.h };
+  const lh = q.h / 0.6, ly = q.y - lh * 0.2;
+  return { x: q.x - 1, y: ly - lh * 0.12, w: q.w + 2, h: lh * 1.22 };
+}
 function taparCon(q: Quitar): Obj {
-  return { id: q.id + 't', tipo: 'tapar', pagina: q.pagina, x: q.x, y: q.y, w: q.w, h: q.h, color: q.que === 'todo' ? '#000000' : '#ffffff' };
+  return { id: q.id + 't', tipo: 'tapar', pagina: q.pagina, ...zonaParaTapar(q), color: q.que === 'todo' ? '#000000' : '#ffffff' };
 }
 
 export { PDFName };

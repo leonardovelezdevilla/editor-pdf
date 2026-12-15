@@ -29,6 +29,7 @@ function Atajos() {
       if (ctrl && k === 'd') { e.preventDefault(); ed.duplicarSeleccion(); return; }
       if (ctrl && k === 'a' && ed.vista === 'documento') { e.preventDefault(); const p = ed.paginaDeTrabajo(); if (p) ed.seleccionar(ed.doc.objetos.filter(o => o.pagina === p.id).map(o => o.id)); return; }
       if (e.key === 'Delete' || e.key === 'Backspace') { if (ed.seleccion.length) { e.preventDefault(); ed.borrarSeleccion(); } return; }
+      if (e.key === 'Escape' && ed.cuentagotas) { ed.setCuentagotas(null); return; }
       if (e.key === 'Escape') { ed.seleccionar([]); ed.setEditando(null); ed.setHerramienta('seleccionar'); return; }
       if (e.key === 'Enter' && ed.seleccion.length === 1) { const o = ed.doc.objetos.find(x => x.id === ed.seleccion[0]); if (o?.tipo === 'texto') { e.preventDefault(); ed.setEditando(o.id); } return; }
       if (e.key.startsWith('Arrow') && ed.seleccion.length) {

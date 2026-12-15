@@ -34,3 +34,17 @@ const nombre = form.createTextField('nombre'); nombre.addToPage(fp, { x: 60, y: 
 const acepta = form.createCheckBox('acepta'); acepta.addToPage(fp, { x: 60, y: 660, width: 16, height: 16 });
 writeFileSync('tests/muestras/formulario.pdf', await f.save());
 console.log('Muestras creadas');
+
+// PDF con fuentes «comerciales» (gemelas incrustadas con su nombre) y texto en color, para probar la imitación.
+{
+  const { default: fontkit } = await import('@pdf-lib/fontkit');
+  const { readFileSync } = await import('node:fs');
+  const d = await PDFDocument.create(); d.registerFontkit(fontkit);
+  const w = n => readFileSync(`node_modules/@fontsource/${n}/files/${n}-latin-400-normal.woff`);
+  const carlito = await d.embedFont(w('carlito'), { subset: true }), caladea = await d.embedFont(w('caladea'), { subset: true });
+  const p = d.addPage([595, 842]);
+  p.drawText('Carta en Calibri: estimado cliente, le escribimos', { x: 60, y: 760, size: 11, font: carlito });
+  p.drawText('para confirmar la reunión del jueves.', { x: 60, y: 746.5, size: 11, font: carlito });
+  p.drawText('Nota en azul con Cambria', { x: 60, y: 680, size: 13, font: caladea, color: rgb(0.1, 0.3, 0.75) });
+  writeFileSync('tests/muestras/fuentes.pdf', await d.save());
+}

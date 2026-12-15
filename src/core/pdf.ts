@@ -3,8 +3,9 @@ import * as pdfjs from 'pdfjs-dist';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import type { EstiloTexto, Fuente, Pagina, Rect } from './tipos';
+import type { EstiloTexto, Pagina, Rect } from './tipos';
 import { nuevoId } from './tipos';
+import { fuenteParecida, nombreLegible, type DatosFuente } from './fuentes';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 const RECURSOS = new URL('./pdfjs/', document.baseURI).href;
@@ -20,7 +21,7 @@ export class ErrorContrasena extends Error { constructor(public incorrecta: bool
 
 export async function abrirPdf(bytes: Uint8Array, nombre: string, contrasena?: string, id = nuevoId('a')): Promise<{ archivo: ArchivoPdf; paginas: Pagina[] }> {
   const tarea = pdfjs.getDocument({
-    data: bytes.slice(), password: contrasena,
+    data: bytes.slice(), password: contrasena, fontExtraProperties: true,
     cMapUrl: RECURSOS + 'cmaps/', cMapPacked: true, standardFontDataUrl: RECURSOS + 'standard_fonts/',
     wasmUrl: RECURSOS + 'wasm/', iccUrl: RECURSOS + 'iccs/'
   });
@@ -57,10 +58,19 @@ export function renderizar(pagina: PDFPageProxy, canvas: HTMLCanvasElement, esca
 /* ---------- Bloques de texto originales ---------- */
 export interface BloqueTexto extends Rect { id: string; texto: string; estilo: EstiloTexto; lineas: Rect[] }
 
-function fuenteDe(nombre: string, familia: string): { fuente: Fuente; negrita: boolean; cursiva: boolean } {
-  const n = `${nombre} ${familia}`.toLowerCase();
-  const fuente: Fuente = /courier|mono|consol|menlo/.test(n) ? 'mono' : /times|serif|georgia|garamond|cambria|book|minion|roman|palatino/.test(n) && !/sans/.test(n) ? 'serif' : 'sans';
-  return { fuente, negrita: /bold|black|heavy|semibold|demi/.test(n), cursiva: /italic|oblique/.test(n) };
+/* Fuente real de cada fragmento: pdf.js la deja en commonObjs al preparar la página. */
+function datosFuente(pagina: PDFPageProxy, id: string, familia: string): DatosFuente {
+  let f: any = null;
+  try { if (pagina.commonObjs.has(id)) f = pagina.commonObjs.get(id); } catch { /* sin datos */ }
+  const nombre: string = f?.name || f?.fallbackName || familia || '';
+  const n = nombre.toLowerCase();
+  return {
+    nombre,
+    negrita: !!(f?.bold || f?.black) || /bold|black|heavy|semibold|demi/.test(n),
+    cursiva: !!f?.italic || /italic|oblique/.test(n),
+    serif: f ? !!f.isSerifFont : /serif/.test(familia) && !/sans/.test(familia),
+    mono: f ? !!f.isMonospace : /mono/.test(familia)
+  };
 }
 
 interface Linea extends Rect { texto: string; tam: number; fuente: string; familia: string; base: number }
@@ -68,6 +78,7 @@ interface Linea extends Rect { texto: string; tam: number; fuente: string; famil
 export async function bloquesDeTexto(pagina: PDFPageProxy): Promise<BloqueTexto[]> {
   const v = pagina.getViewport({ scale: 1 });
   const contenido = await pagina.getTextContent();
+  try { await pagina.getOperatorList(); } catch { /* solo afecta a la detección de la fuente */ }
   const estilos = contenido.styles as Record<string, { fontFamily: string }>;
   const items = contenido.items.filter((i): i is TextItem => 'str' in i && i.str.trim().length > 0 || ('str' in i && (i as TextItem).str === ' '));
   // 1) items -> fragmentos en coordenadas de vista
@@ -106,13 +117,13 @@ export async function bloquesDeTexto(pagina: PDFPageProxy): Promise<BloqueTexto[
     const x = Math.min(...b.lineas.map(l => l.x)), y = Math.min(...b.lineas.map(l => l.y));
     const x2 = Math.max(...b.lineas.map(l => l.x + l.w)), y2 = Math.max(...b.lineas.map(l => l.y + l.h));
     const p = b.lineas[0];
-    const f = fuenteDe(p.fuente, p.familia);
+    const d = datosFuente(pagina, p.fuente, p.familia);
     const tam = Math.round(p.tam * 10) / 10;
     // Une líneas: si la línea anterior termina en guion, sin espacio.
     let texto = '';
     b.lineas.forEach((l, i) => { texto += i === 0 ? l.texto : (texto.endsWith('-') ? l.texto : ' ' + l.texto); });
     return { id: nuevoId('b'), x, y, w: x2 - x, h: y2 - y, texto, lineas: b.lineas.map(({ x, y, w, h }) => ({ x, y, w, h })),
-      estilo: { fuente: f.fuente, tam, color: '#000000', negrita: f.negrita, cursiva: f.cursiva, alinear: 'left' as const } };
+      estilo: { fuente: fuenteParecida(d), tam, color: '#000000', negrita: d.negrita, cursiva: d.cursiva, alinear: 'left' as const, original: nombreLegible(d.nombre) || undefined } };
   });
 }
 

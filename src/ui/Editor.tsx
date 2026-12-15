@@ -7,6 +7,7 @@ import { guardarRecurso, importarImagen, limpiarRecursos, recurso, todosLosRecur
 import { exportarDocumento } from '../core/exportar';
 import { guardarCopia, leerCopia, borrarCopia, type Copia } from '../core/autoguardado';
 import { descifrar, iniciarMotor } from '../core/motor';
+import { cargarFuente } from '../core/fuentes';
 
 export interface Aviso { id: number; texto: string; tipo?: 'ok' | 'error' | 'info'; accion?: { texto: string; fn: () => void } }
 export type Dialogo = null | { tipo: 'firma' } | { tipo: 'clave'; archivo: File; incorrecta: boolean; agregar: boolean } | { tipo: 'proteger' } | { tipo: 'marca' } | { tipo: 'numerar' } | { tipo: 'ayuda' } | { tipo: 'herramientas' };
@@ -24,6 +25,9 @@ interface Ctx {
   estiloNuevo: EstiloTexto; setEstiloNuevo: (e: EstiloTexto) => void;
   tinta: { color: string; grosor: number }; setTinta: (t: { color: string; grosor: number }) => void;
   colorMarca: string; setColorMarca: (c: string) => void;
+  imitarCercano: boolean; setImitarCercano: (v: boolean) => void;
+  /** Id del texto al que se le copiará el estilo del próximo texto en que se haga clic. */
+  cuentagotas: string | null; setCuentagotas: (id: string | null) => void;
   avisos: Aviso[]; avisar: (texto: string, tipo?: Aviso['tipo'], accion?: Aviso['accion']) => void; cerrarAviso: (id: number) => void;
   dialogo: Dialogo; setDialogo: (d: Dialogo) => void;
   ocupado: string | null; setOcupado: (s: string | null) => void;
@@ -59,6 +63,11 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const [estiloNuevo, setEstiloNuevo] = useState<EstiloTexto>(ESTILO_TEXTO);
   const [tinta, setTinta] = useState({ color: '#c62828', grosor: 2 });
   const [colorMarca, setColorMarca] = useState('#ffd400');
+  const [imitarCercano, setImitarCercanoE] = useState(() => localStorage.getItem('imitar') !== 'no');
+  const setImitarCercano = useCallback((v: boolean) => { localStorage.setItem('imitar', v ? 'si' : 'no'); setImitarCercanoE(v); }, []);
+  const [cuentagotas, setCuentagotas] = useState<string | null>(null);
+  // Prepara en pantalla las fuentes que usa el documento.
+  useEffect(() => { new Set(doc.objetos.flatMap(o => (o.tipo === 'texto' ? [o.estilo.fuente] : []))).forEach(f => cargarFuente(f)); }, [doc.objetos]);
   const [avisos, setAvisos] = useState<Aviso[]>([]);
   const [dialogo, setDialogo] = useState<Dialogo>(null);
   const [ocupado, setOcupado] = useState<string | null>(null);
@@ -267,11 +276,11 @@ export function EditorProvider({ children }: { children: ReactNode }) {
 
   const valor = useMemo<Ctx>(() => ({
     estado, doc, despachar, herramienta, setHerramienta, seleccion, seleccionar, editando, setEditando, zoom, setZoom,
-    paginaActual, setPaginaActual, irAPagina, vista, setVista, estiloNuevo, setEstiloNuevo, tinta, setTinta, colorMarca, setColorMarca,
+    paginaActual, setPaginaActual, irAPagina, vista, setVista, estiloNuevo, setEstiloNuevo, tinta, setTinta, colorMarca, setColorMarca, imitarCercano, setImitarCercano, cuentagotas, setCuentagotas,
     avisos, avisar, cerrarAviso, dialogo, setDialogo, ocupado, setOcupado, guardado, busqueda, buscar, siguienteResultado, cerrarBusqueda,
     copiaPendiente, recuperar, descartarCopia, abrirArchivos: (l, a) => abrirArchivos(l, a), abrirConClave: (f, c, a) => abrirArchivos([f], a, c), elegirArchivos, nuevoEnBlanco, insertarImagen, elegirImagen,
     agregarObjetos, borrarSeleccion, duplicarSeleccion, guardarPdf, imprimir, paginaDeTrabajo
-  }), [estado, doc, herramienta, setHerramienta, seleccion, editando, zoom, setZoom, paginaActual, irAPagina, vista, estiloNuevo, tinta, colorMarca, avisos, avisar, cerrarAviso, dialogo, ocupado, guardado, busqueda, buscar, siguienteResultado, cerrarBusqueda, copiaPendiente, recuperar, descartarCopia, abrirArchivos, elegirArchivos, nuevoEnBlanco, insertarImagen, elegirImagen, agregarObjetos, borrarSeleccion, duplicarSeleccion, guardarPdf, imprimir, paginaDeTrabajo]);
+  }), [estado, doc, herramienta, setHerramienta, seleccion, editando, zoom, setZoom, paginaActual, irAPagina, vista, estiloNuevo, tinta, colorMarca, imitarCercano, setImitarCercano, cuentagotas, avisos, avisar, cerrarAviso, dialogo, ocupado, guardado, busqueda, buscar, siguienteResultado, cerrarBusqueda, copiaPendiente, recuperar, descartarCopia, abrirArchivos, elegirArchivos, nuevoEnBlanco, insertarImagen, elegirImagen, agregarObjetos, borrarSeleccion, duplicarSeleccion, guardarPdf, imprimir, paginaDeTrabajo]);
 
 
   return <C.Provider value={valor}>{children}</C.Provider>;

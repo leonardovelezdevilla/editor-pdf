@@ -1,5 +1,5 @@
 /* Organizar páginas: reordenar arrastrando, girar, duplicar, eliminar, insertar, unir, extraer y dividir. */
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { useEditor } from './Editor';
 import { usePorPagina } from './porPagina';
 import { Icono } from './Icono';
@@ -57,6 +57,7 @@ export function Organizar() {
     const ids = doc.paginas.filter(p => sel.includes(p.id)).map(p => p.id);
     ed.guardarPdf({ paginas: ids, nombre: (doc.nombre || 'documento.pdf').replace(/(\.pdf)?$/i, `-paginas.pdf`) });
   };
+  useLayoutEffect(() => { if (ed.paginaActual > 0) document.querySelectorAll('.organizar .tarjeta')[ed.paginaActual]?.scrollIntoView({ block: 'center' }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section className="organizar" aria-label="Organizar páginas"
       onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}

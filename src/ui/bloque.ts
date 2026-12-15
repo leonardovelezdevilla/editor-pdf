@@ -1,21 +1,69 @@
-/* Convierte un párrafo original del PDF en un texto editable (y las zonas que hay que borrar del original). */
-import { deMarco, type BloqueTexto } from '../core/pdf';
+/* Convierte texto original del PDF en texto editable (y las zonas que hay que borrar del original). */
+import { aVista, deMarco } from '../core/pdf';
+import { franja, parteDe, type BloqueTexto } from '../core/bloques';
 import { nuevoId, type EstiloTexto, type ObjTexto, type Quitar } from '../core/tipos';
-import { altoTexto } from './texto';
+import { INTERLINEA } from '../core/exportar';
+import { altoTexto, anchoTexto } from './texto';
 
-export function objetoDeBloque(b: BloqueTexto, pagina: string, estilo: EstiloTexto, texto = b.texto, fondo = '#ffffff'): { o: ObjTexto; zonas: Quitar[]; colocar: (x: ObjTexto) => Partial<ObjTexto> } {
-  const zonas: Quitar[] = b.lineas.map(l => b.oculto ? { id: nuevoId('q'), pagina, x: l.x - 1, y: l.y - l.h * 0.13, w: l.w + 2, h: l.h * 1.15 + 1, que: 'texto', girado: !!b.angulo, fondo }
-    : b.angulo
-    ? { id: nuevoId('q'), pagina, ...l, que: 'texto', girado: true }
-    : { id: nuevoId('q'), pagina, x: l.x - 0.5, y: l.y + l.h * 0.2, w: l.w + 1, h: l.h * 0.6, que: 'texto' });
-  const o: ObjTexto = { id: nuevoId(), tipo: 'texto', pagina, x: b.x, y: b.y, w: b.marco.w * 1.04 + 2, h: b.marco.h, texto, estilo, deOriginal: true };
+/** en: inicio en el marco del texto, si se coloca corrido respecto al original. */
+export function objetoDeBloque(b: BloqueTexto, pagina: string, estilo: EstiloTexto, texto = b.texto, fondo?: string, en = b.marco.u): { o: ObjTexto; zonas: Quitar[]; colocar: (x: ObjTexto) => Partial<ObjTexto> } {
+  const zonas: Quitar[] = b.filas.map(f => {
+    const m = f.marco, r = franja(m);
+    return { id: nuevoId('q'), pagina, que: 'texto', ...aVista({ x: r.x - 0.5, y: r.y, w: r.w + 1, h: r.h }, b.angulo), linea: aVista({ x: m.x - 1, y: m.y - m.h * 0.13, w: m.w + 2 + (b.oculto ? m.h * 0.2 : 0), h: m.h * 1.2 }, b.angulo), ...(b.oculto ? { fondo: fondo ?? '#ffffff' } : {}) };
+  });
+  // Una línea suelta puede crecer hasta su vecina o el margen; un párrafo conserva su ancho.
+  const suelto = b.filas.length === 1 || texto.includes('\n'), justo = b.marco.w * 1.04 + 2, centro = en + b.marco.w / 2, izq = Math.max(...b.filas.map(f => f.izquierda)), der = Math.min(...b.filas.map(f => f.derecha));
+  const cabe = estilo.alinear === 'center' ? 2 * Math.min(der - centro, centro - izq) : estilo.alinear === 'right' ? en + b.marco.w - izq : der - en;
+  const w = !suelto ? justo : Math.max(justo, Math.min(cabe, texto === b.texto ? justo + estilo.tam * 15 : anchoTexto(texto, estilo) + 2));
+  const u = estilo.alinear === 'center' ? centro - w / 2 : estilo.alinear === 'right' ? en + b.marco.w - w : en;
+  const o: ObjTexto = { id: nuevoId(), tipo: 'texto', pagina, x: u, y: b.marco.v, w, h: b.marco.h, texto, estilo, deOriginal: true };
   // Texto girado (página con /Rotate): la caja se define en el marco del texto y se gira alrededor de su centro.
   const colocar = (x: ObjTexto): Partial<ObjTexto> => {
-    const h = altoTexto(x);
-    if (!b.angulo) return { h };
-    const [cx, cy] = deMarco(b.marco.u + x.w / 2, b.marco.v + h / 2, b.angulo);
+    const h = altoTexto(x); if (!b.angulo) return { h };
+    const [cx, cy] = deMarco(u + x.w / 2, b.marco.v + h / 2, b.angulo);
     return { h, x: cx - x.w / 2, y: cy - h / 2, angulo: b.angulo };
   };
   Object.assign(o, colocar(o));
   return { o, zonas, colocar };
+}
+
+const veces = (t: string, re: RegExp) => t.match(re)?.length ?? 0;
+export interface Reemplazo { objs: ObjTexto[]; zonas: Quitar[]; simple: boolean }
+/** Cambia re por «por» tocando lo menos posible: el tramo, si no la línea y, si no cabe, el párrafo entero.
+    Si el párrafo rehecho ocupara más líneas (y pisara lo de abajo), antes se alarga la línea o se reduce un poco su letra.
+    simple: hubo que unificar la letra de un texto que mezclaba varias. */
+export function reemplazarEnBloque(b: BloqueTexto, pagina: string, re: RegExp, por: string, color: (p: BloqueTexto) => string, fondo?: string): Reemplazo {
+  const cambiar = (t: string) => t.replace(re, () => por), una = b.filas.length === 1;
+  const poner = (r: Reemplazo, p: BloqueTexto, texto: string, en?: number) => { const x = objetoDeBloque(p, pagina, { ...p.estilo, color: color(p) }, texto, fondo, en); if (texto.trim()) r.objs.push(x.o); r.zonas.push(...x.zonas); };
+  /** tope: hasta dónde puede llegar una línea. minimo: cuánto se acepta reducir la letra para que quepa (1 = nada). */
+  const porFilas = (tope: number, minimo: number): Reemplazo | null => {
+    const r: Reemplazo = { objs: [], zonas: [], simple: false };
+    for (const f of b.filas) {
+      const n = veces(f.texto, re); if (!n) continue;
+      const fin = Math.max(Math.min(f.derecha, tope), f.marco.x + f.marco.w * 1.02);
+      if (minimo === 1 && f.tramos.length > 1 && f.tramos.reduce((s, t) => s + veces(t.texto, re), 0) === n) {
+        // Lo que va antes de la palabra no se toca; lo de después se corre lo necesario.
+        let en: number | null = null;
+        for (const t of f.tramos) {
+          if (en === null && !veces(t.texto, re)) continue;
+          const p = parteDe(b, f, [t]), texto = cambiar(t.texto), u: number = en ?? t.marco.x;
+          poner(r, p, texto, u); en = u + anchoTexto(texto, p.estilo);
+        }
+        if (en !== null && en > fin) return null;
+        continue;
+      }
+      const p = parteDe(b, f, f.tramos), texto = cambiar(f.texto), al = una ? p.estilo.alinear : b.estilo.alinear, m = f.marco, centro = m.x + m.w / 2;
+      const sitio = Math.max(m.w * 1.02, al === 'center' ? 2 * Math.min(fin - centro, centro - f.izquierda) : al === 'right' ? m.x + m.w - f.izquierda : fin - m.x);
+      const ancho = anchoTexto(texto, p.estilo), k = Math.min(1, sitio / Math.max(1, ancho)); if (k < minimo) return null;
+      p.estilo = { ...p.estilo, alinear: al, tam: k < 1 ? Math.floor(p.estilo.tam * k * 10) / 10 : p.estilo.tam };
+      r.simple ||= p.mixto; poner(r, p, texto);
+    }
+    return r;
+  };
+  const entero = (): Reemplazo => { const r: Reemplazo = { objs: [], zonas: [], simple: b.mixto }; poner(r, b, cambiar(b.texto)); return r; };
+  // Una coincidencia partida entre dos líneas solo se puede cambiar rehaciendo el párrafo.
+  if (b.filas.reduce((n, f) => n + veces(f.texto, re), 0) !== veces(b.texto, re)) return entero();
+  const suelto = una || b.texto.includes('\n'), r = porFilas(suelto ? Infinity : b.marco.u + b.marco.w + b.estilo.tam * 0.5, 1); if (r) return r;
+  const e = entero(); if (!una && e.objs.every(o => o.h < b.filas.length * b.estilo.tam * INTERLINEA + 1)) return e;
+  return porFilas(Infinity, 1) ?? porFilas(Infinity, una ? 0.7 : 0.88) ?? e;
 }

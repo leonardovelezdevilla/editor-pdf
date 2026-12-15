@@ -76,7 +76,7 @@ function FirmaDialogo() {
       </div>
       {modo === 'dibujar' && <div className="firma-zona"><canvas ref={lienzo} width={1000} height={300} onPointerDown={ini} onPointerMove={mov} onPointerUp={() => (trazando.current = false)} aria-label="Zona para dibujar la firma" />
         <button className="btn btn-borde limpiar" onClick={() => { const c = lienzo.current!; c.getContext('2d')!.clearRect(0, 0, c.width, c.height); hayTrazo.current = false; }}>Borrar</button></div>}
-      {modo === 'escribir' && <label className="campo"><span>Tu nombre</span><input value={texto} maxLength={60} onChange={e => setTexto(e.target.value)} placeholder="Escribe tu nombre" autoFocus />
+      {modo === 'escribir' && <label className="campo"><span>Tu nombre</span><input value={texto} maxLength={60} onChange={e => setTexto(e.target.value)} placeholder="Escribe tu nombre" autoFocus data-foco />
         <div className="firma-muestra" style={{ color }}>{texto || 'Tu firma'}</div></label>}
       {modo === 'imagen' && <p className="ayuda">Elige una foto o escaneo de tu firma (mejor con fondo blanco o transparente).</p>}
       {modo !== 'imagen' && <><Colores valor={color} poner={setColor} etiqueta="Color de tinta" sinBlanco />
@@ -107,7 +107,7 @@ function ClaveDialogo({ d }: { d: { archivo: File; incorrecta: boolean; agregar:
       <form id="f-clave" onSubmit={e => { e.preventDefault(); ed.setDialogo(null); ed.abrirConClave(d.archivo, clave, d.agregar, d.cola); }}>
         <p>Escribe la contraseña de «{d.archivo.name}».</p>
         {d.incorrecta && <p className="error-texto" role="alert"><Icono n="alerta" peque />La contraseña no es correcta. Prueba de nuevo.</p>}
-        <label className="campo"><span>Contraseña</span><input type="password" value={clave} onChange={e => setClave(e.target.value)} autoFocus autoComplete="off" /></label>
+        <label className="campo"><span>Contraseña</span><input type="password" value={clave} onChange={e => setClave(e.target.value)} autoFocus data-foco autoComplete="off" /></label>
       </form>
     </Dialogo>
   );
@@ -123,7 +123,7 @@ function ProtegerDialogo() {
       <button className="btn btn-primario" form="f-proteger"><Icono n="candado" />Guardar protegido</button></>}>
       <form id="f-proteger" onSubmit={e => { e.preventDefault(); if (!a || a !== b || error) { setVisto(true); return; } ed.setDialogo(null); ed.guardarPdf({ nombre: (ed.doc.nombre || 'documento.pdf').replace(/(\.pdf)?$/i, '-protegido.pdf'), transformar: x => cifrar(x, a, a) }); }}>
       <p>Se guardará una copia del PDF que pedirá esta contraseña para abrirse (cifrado AES de 256 bits).</p>
-      <label className="campo"><span>Contraseña</span><input type="password" value={a} onChange={e => setA(e.target.value)} autoFocus autoComplete="new-password" /></label>
+      <label className="campo"><span>Contraseña</span><input type="password" value={a} onChange={e => setA(e.target.value)} autoFocus data-foco autoComplete="new-password" /></label>
       <label className="campo"><span>Repite la contraseña</span><input type="password" value={b} onChange={e => setB(e.target.value)} autoComplete="new-password" /></label>
       <ErrorTexto t={error || (visto && !a ? 'Escribe una contraseña.' : visto && !b ? 'Repite la contraseña.' : '')} />
       <p className="ayuda">Guárdala bien: si la olvidas no hay forma de recuperar el contenido.</p>
@@ -148,13 +148,13 @@ function MarcaDialogo() {
   };
   return (
     <Dialogo titulo="Marca de agua" fijo pie={<><button className="btn" onClick={() => ed.setDialogo(null)}>Cancelar</button><button className="btn btn-primario" disabled={!texto.trim()} onClick={aplicar}>Añadir a todas las páginas</button></>}>
-      <label className="campo"><span>Texto</span><input value={texto} onChange={e => setTexto(e.target.value)} autoFocus /></label>
+      <label className="campo"><span>Texto</span><input value={texto} onChange={e => setTexto(e.target.value)} autoFocus data-foco /></label>
       <div className="fila"><label className="campo crece"><span>Tamaño</span><Numero min={8} max={200} valor={tam} poner={setTam} /></label>
         <label className="campo crece"><span>Transparencia: {Math.round((1 - op) * 100)} %</span><Rango min={0.05} max={1} step={0.05} valor={op} poner={setOp} /></label></div>
       <Colores valor={color} poner={setColor} etiqueta="Color" sinBlanco />
       <label className="check-fila"><input type="checkbox" checked={diag} onChange={e => setDiag(e.target.checked)} />En diagonal</label>
       {previas.length > 0 && <p className="ayuda">Reemplaza a la marca de agua que ya pusiste.</p>}
-      <div className="muestra-marca"><span style={{ color, opacity: op, fontSize: Math.min(tam, 40), transform: diag ? 'rotate(-30deg)' : undefined }}>{texto}</span></div>
+      <div className="muestra-marca"><span style={{ color, opacity: op, fontSize: Math.min(tam, 40, (diag ? 130 : 400) / Math.max(1, texto.length * 0.7)), whiteSpace: 'nowrap', transform: diag ? 'rotate(-45deg)' : undefined }}>{texto}</span></div>
     </Dialogo>
   );
 }
@@ -179,7 +179,7 @@ function NumerarDialogo() {
   };
   return (
     <Dialogo titulo="Numerar páginas, encabezado o pie" fijo pie={<><button className="btn" onClick={() => ed.setDialogo(null)}>Cancelar</button><button className="btn btn-primario" onClick={aplicar}>Aplicar</button></>}>
-      <label className="campo"><span>Texto ({'{n}'} = número de página, {'{total}'} = total)</span><input value={formato} onChange={e => setFormato(e.target.value)} autoFocus /></label>
+      <label className="campo"><span>Texto ({'{n}'} = número de página, {'{total}'} = total)</span><input value={formato} onChange={e => setFormato(e.target.value)} autoFocus data-foco /></label>
       <div className="fila apretada">{['Página {n} de {total}', '{n}', '- {n} -', 'Confidencial · {n}'].map(f => <button key={f} className="btn btn-borde" onClick={() => setFormato(f)}>{f.replace('{n}', '1').replace('{total}', '5')}</button>)}</div>
       <label className="campo"><span>Posición</span><select value={pos} onChange={e => setPos(e.target.value as any)}>
         <option value="abajo-centro">Abajo, centro</option><option value="abajo-derecha">Abajo, derecha</option><option value="abajo-izquierda">Abajo, izquierda</option><option value="arriba-centro">Arriba, centro (encabezado)</option><option value="arriba-derecha">Arriba, derecha</option></select></label>
@@ -226,7 +226,8 @@ function HerramientasDialogo() {
     ...(EN_CLAUDE ? [] : [['imprimir', 'Imprimir', 'Imprime el documento con tus cambios.', ir(ed.imprimir)] as [string, string, string, () => void]]),
     ['unir', 'Unir con otro PDF', 'Añade PDF o imágenes al final.', ir(() => ed.elegirArchivos(true))],
     ['tijera', 'Dividir', 'Separa el documento en varios PDF.', ir(() => ed.setDialogo({ tipo: 'dividir' }))],
-    ['paginas', 'Organizar páginas', 'Ordenar, girar, eliminar y extraer.', ir(() => ed.setVista('paginas'))]
+    ['paginas', 'Organizar páginas', 'Ordenar, girar, eliminar y extraer.', ir(() => ed.setVista('paginas'))],
+    ['cerrar', 'Cerrar documento', 'Vuelve al inicio. Pregunta si hay cambios.', ir(() => ed.cerrarDocumento())]
   ];
   return (
     <Dialogo titulo="Más herramientas" ancho={620}>

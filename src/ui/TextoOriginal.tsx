@@ -1,8 +1,8 @@
 /* Texto del PDF seleccionable con el ratón (capa invisible de pdf.js) y barra de acciones sobre lo elegido. */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TextLayer, Util } from 'pdfjs-dist';
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
-import { paginaPdf } from '../core/pdf';
+import { aVista, paginaPdf } from '../core/pdf';
 import { nuevoId, type Obj, type Pagina, type Quitar, type Rect } from '../core/tipos';
 import { useEditor } from './Editor';
 import { Icono } from './Icono';
@@ -48,36 +48,43 @@ function seguirSeleccion(previo: { r: Range | null }) {
 }
 
 /** Zonas elegidas, en coordenadas de cada página, unidas por línea. */
-function zonasElegidas(paginas: Pagina[], zoom: number): { pagina: string; r: Rect }[] {
+function zonasElegidas(paginas: Pagina[], zoom: number): { pagina: string; r: Rect; lado?: number }[] {
   const s = getSelection(); if (!s?.rangeCount || s.isCollapsed) return [];
-  const rg = s.getRangeAt(0), salida: { pagina: string; r: Rect }[] = [];
+  const rg = s.getRangeAt(0), salida: { pagina: string; r: Rect; lado?: number }[] = [];
   document.querySelectorAll<HTMLElement>('.lienzo .pagina-marco').forEach(m => {
     const p = paginas[+m.dataset.indice!]; if (!p || !rg.intersectsNode(m)) return;
     const c = m.querySelector('.capa')!.getBoundingClientRect(), t = -p.giro * Math.PI / 180, W = p.ancho * zoom, H = p.alto * zoom;
     const punto = (x: number, y: number) => { const dx = x - c.left - c.width / 2, dy = y - c.top - c.height / 2; return [(dx * Math.cos(t) - dy * Math.sin(t) + W / 2) / zoom, (dx * Math.sin(t) + dy * Math.cos(t) + H / 2) / zoom]; };
-    const rects: Rect[] = [];
+    const rects: (Rect & { ang: number })[] = [], propio = +(m.querySelector<HTMLElement>('.textLayer')?.dataset.mainRotation ?? 0);
     m.querySelectorAll<HTMLElement>('.textLayer span').forEach(sp => {
       if (!sp.firstChild || sp.firstChild.nodeType !== Node.TEXT_NODE || !rg.intersectsNode(sp) || !sp.textContent!.trim()) return;
       const x = document.createRange(); x.selectNodeContents(sp);
       if (sp.contains(rg.startContainer)) x.setStart(rg.startContainer, rg.startOffset);
       if (sp.contains(rg.endContainer)) x.setEnd(rg.endContainer, rg.endOffset);
+      const ang = ((Math.round((propio + (parseFloat(sp.style.getPropertyValue('--rotate')) || 0)) / 90) * 90) % 360 + 360) % 360; // hacia dónde se lee
       for (const q of x.getClientRects()) {
         if (q.width < 1) continue; const [a, b] = punto(q.left, q.top), [d, e] = punto(q.right, q.bottom);
-        rects.push({ x: Math.min(a, d), y: Math.min(b, e), w: Math.abs(d - a), h: Math.abs(e - b) });
+        rects.push({ ...aVista({ x: Math.min(a, d), y: Math.min(b, e), w: Math.abs(d - a), h: Math.abs(e - b) }, -ang), ang }); // en el marco del texto, para unir por línea
       }
     });
-    const unidas: Rect[] = [];
+    const unidas: (Rect & { ang: number })[] = [];
     for (const r of rects) {
-      const u = unidas.find(u => Math.abs(u.y + u.h / 2 - r.y - r.h / 2) < Math.min(u.h, r.h) * 0.4 && r.x < u.x + u.w + u.h && r.x + r.w > u.x - u.h);
+      const u = unidas.find(u => u.ang === r.ang && Math.abs(u.y + u.h / 2 - r.y - r.h / 2) < Math.min(u.h, r.h) * 0.4 && r.x < u.x + u.w + u.h && r.x + r.w > u.x - u.h);
       if (u) { const x = Math.min(u.x, r.x), y = Math.min(u.y, r.y); u.w = Math.max(u.x + u.w, r.x + r.w) - x; u.h = Math.max(u.y + u.h, r.y + r.h) - y; u.x = x; u.y = y; } else unidas.push({ ...r });
     }
-    unidas.forEach(r => salida.push({ pagina: p.id, r }));
+    unidas.forEach(({ ang, ...r }) => salida.push({ pagina: p.id, r: aVista(r, ang), ...(ang ? { lado: ang } : {}) }));
   });
   return salida;
 }
 
+let marcarActual: ((m: 'resaltar' | 'subrayar' | 'tachar') => void) | null = null;
+/** Marca el texto del PDF que esté elegido. Devuelve false si no hay ninguno. */
+export const marcarElegido = (m: 'resaltar' | 'subrayar' | 'tachar') => { const s = getSelection(); if (!marcarActual || !s || s.isCollapsed || !s.toString().trim() || !enCapa(s.anchorNode)) return false; marcarActual(m); return true; };
+/** ¿La selección de texto toca esta página? Mientras sea así no se puede quitar su capa de texto. */
+export function seleccionToca(el: Element) { const s = getSelection(); return !!s?.rangeCount && !s.isCollapsed && !!enCapa(s.anchorNode) && s.getRangeAt(0).intersectsNode(el); }
+
 export function BarraTexto() {
-  const ed = useEditor();
+  const ed = useEditor(), barra = useRef<HTMLDivElement>(null), mirarRef = useRef(() => {});
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   useEffect(() => {
     const previo: { r: Range | null } = { r: null }; let pulsado = false;
@@ -86,9 +93,10 @@ export function BarraTexto() {
       if (!s?.rangeCount || s.isCollapsed || !s.toString().trim() || !enCapa(s.anchorNode)) { setPos(null); return; }
       const rs = [...s.getRangeAt(0).getClientRects()].filter(r => r.width > 1); if (!rs.length) { setPos(null); return; }
       const arriba = Math.min(...rs.map(r => r.top)), abajo = Math.max(...rs.map(r => r.bottom)), izq = Math.min(...rs.map(r => r.left));
-      const top = arriba > 110 ? arriba - 48 : abajo + 10;
-      setPos({ left: Math.max(8, Math.min(izq, innerWidth - 470)), top: Math.max(60, Math.min(top, innerHeight - 60)) });
+      if (abajo < 60 || arriba > innerHeight - 10) { setPos(null); return; } // no se ve: la barra vuelve al regresar
+      setPos({ left: izq, top: arriba > 110 ? Math.min(arriba - 48, innerHeight - 130) : abajo < innerHeight - 130 ? abajo + 10 : 64 });
     };
+    mirarRef.current = mirar;
     const abajo = (e: PointerEvent) => { if ((e.target as HTMLElement).closest?.('.barra-texto')) return; pulsado = true; setPos(null); if (enCapa(e.target as Node)) document.body.classList.add('eligiendo-texto'); };
     const arriba = () => {
       if (!pulsado) return; pulsado = false; previo.r = null; document.body.classList.remove('eligiendo-texto');
@@ -100,24 +108,32 @@ export function BarraTexto() {
     document.addEventListener('selectionchange', cambio); document.addEventListener('scroll', mirar, true);
     return () => { document.removeEventListener('pointerdown', abajo, true); document.removeEventListener('pointerup', arriba); document.removeEventListener('pointercancel', arriba); document.removeEventListener('selectionchange', cambio); document.removeEventListener('scroll', mirar, true); };
   }, []);
-  if (!pos || ed.vista !== 'documento' || ed.dialogo) return null;
+  useEffect(() => { const t = requestAnimationFrame(() => mirarRef.current()); return () => cancelAnimationFrame(t); }, [ed.zoom]);
+  useLayoutEffect(() => { const b = barra.current; if (b && pos) b.style.left = `${Math.max(8, Math.min(pos.left, innerWidth - b.offsetWidth - 8))}px`; });
   const soltar = () => { getSelection()?.removeAllRanges(); setPos(null); };
+  const marcar = (modo: 'resaltar' | 'subrayar' | 'tachar') => {
+    const color = modo === 'resaltar' ? ed.colorMarca : modo === 'subrayar' ? '#1f4fd1' : '#c62828';
+    const objs: Obj[] = zonasElegidas(ed.doc.paginas, ed.zoom).map(z => ({ id: nuevoId(), tipo: 'marca', pagina: z.pagina, ...z.r, modo, color, ...(z.lado ? { lado: z.lado } : {}) }));
+    if (objs.length) ed.despachar({ t: 'agregar', objs }); soltar();
+  };
+  marcarActual = ed.vista === 'documento' ? marcar : null;
+  if (!pos || ed.vista !== 'documento' || ed.dialogo) return null;
   const copiar = async () => {
     const texto = getSelection()!.toString(); let bien = false;
     try { bien = document.execCommand('copy'); } catch { /* se prueba la otra vía */ }
     if (!bien) try { await navigator.clipboard.writeText(texto); bien = true; } catch { /* sin permiso */ }
     ed.avisar(bien ? 'Texto copiado.' : 'El navegador no dejó copiar. Prueba con Ctrl+C.', bien ? 'ok' : 'error'); if (bien) soltar();
   };
-  const marcar = (modo: 'resaltar' | 'subrayar' | 'tachar') => {
-    const color = modo === 'resaltar' ? ed.colorMarca : modo === 'subrayar' ? '#1f4fd1' : '#c62828';
-    const objs: Obj[] = zonasElegidas(ed.doc.paginas, ed.zoom).map(z => ({ id: nuevoId(), tipo: 'marca', pagina: z.pagina, ...z.r, modo, color }));
-    if (objs.length) ed.despachar({ t: 'agregar', objs }); soltar();
+  // Abre el párrafo para escribir, con lo elegido ya marcado.
+  const editar = () => {
+    const z = zonasElegidas(ed.doc.paginas, ed.zoom)[0], texto = getSelection()!.toString().replace(/\s+/g, ' ').trim(); soltar(); ed.setHerramienta('editar');
+    if (z) window.dispatchEvent(new CustomEvent('editor-editar-en', { detail: { pagina: z.pagina, x: z.r.x + Math.min(z.r.w / 2, 20), y: z.r.y + z.r.h / 2, texto } }));
   };
-  return <div className="barra-texto" role="toolbar" aria-label="Texto elegido" style={pos} onMouseDown={e => e.preventDefault()}>
+  return <div ref={barra} className="barra-texto" role="toolbar" aria-label="Texto elegido" style={pos} onMouseDown={e => e.preventDefault()}>
     <button className="btn" onClick={copiar}><Icono n="copiar" peque />Copiar</button>
     <button className="btn" onClick={() => marcar('resaltar')}><Icono n="resaltar" peque />Resaltar</button>
     <button className="btn" onClick={() => marcar('subrayar')}><Icono n="subrayar" peque />Subrayar</button>
     <button className="btn" onClick={() => marcar('tachar')}><Icono n="tachar" peque />Tachar</button>
-    <button className="btn" onClick={() => { soltar(); ed.setHerramienta('editar'); ed.avisar('Haz clic en el texto que quieres cambiar.', 'info'); }}><Icono n="editar" peque />Editar</button>
+    <button className="btn" onClick={editar}><Icono n="editar" peque />Editar</button>
   </div>;
 }

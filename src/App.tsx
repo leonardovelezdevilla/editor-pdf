@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { EditorProvider, useEditor, type Aviso } from './ui/Editor';
-import { BarraTexto } from './ui/TextoOriginal';
+import { BarraTexto, marcarElegido } from './ui/TextoOriginal';
 import { Cabecera, Riel, Miniaturas, Propiedades, Lienzo, ajustarAncho } from './ui/Paneles';
 import { Organizar } from './ui/Organizar';
 import { Dialogos } from './ui/Dialogos';
@@ -29,12 +29,14 @@ function Atajos() {
       }
       if (ctrl && k === 'o') { e.preventDefault(); ed.elegirArchivos(false); return; }
       if (!ed.doc.paginas.length) return;
-      if (ctrl && k === 's') { e.preventDefault(); ed.guardarPdf(); return; }
+      if (ctrl && k === 's') { e.preventDefault(); const campo = t.closest<HTMLElement>('input, textarea, select'); ed.guardarPdf(); if (campo?.isConnected) campo.focus({ preventScroll: true }); return; } // se sigue escribiendo donde se estaba
       if (ctrl && k === 'p') { e.preventDefault(); ed.imprimir(); return; }
       if (ctrl && (k === '+' || k === '=')) { e.preventDefault(); ed.setZoom(z => z * 1.2); return; }
       if (ctrl && k === '-') { e.preventDefault(); ed.setZoom(z => z / 1.2); return; }
       if (ctrl && k === '0') { e.preventDefault(); ajustarAncho(ed); return; }
-      if (escribiendo) return;
+      if (document.querySelector('.ocupado')) return;
+      const enCampo = t.classList.contains('campo-form') && ctrl && (k === 'z' || k === 'y'); // lo escrito en un campo se deshace como un cambio más
+      if (escribiendo && !enCampo) return;
       if (ed.recorte) { // recortando: Intro termina; Esc o deshacer lo dejan como estaba
         if (e.key === 'Enter' && !enBoton) { e.preventDefault(); ed.aplicarRecorte(); return; }
         if (e.key === 'Escape' || (ctrl && k === 'z')) { e.preventDefault(); ed.setRecorte(null); return; }
@@ -47,7 +49,7 @@ function Atajos() {
       if (e.key === 'Delete' || e.key === 'Backspace') { if (ed.seleccion.length) { e.preventDefault(); ed.borrarSeleccion(); } return; }
       if (e.key === 'Escape' && ed.cuentagotas) { ed.setCuentagotas(null); return; }
       if (e.key === 'Escape' && ed.sello) { ed.setSello(null); ed.setHerramienta('seleccionar'); return; }
-      if (e.key === 'Escape') { ed.seleccionar([]); ed.setEditando(null); ed.setHerramienta('seleccionar'); return; }
+      if (e.key === 'Escape') { getSelection()?.removeAllRanges(); ed.seleccionar([]); ed.setEditando(null); ed.setHerramienta('seleccionar'); return; }
       if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
         const el = ed.seleccion.length && document.querySelector(`.lienzo [data-obj="${ed.seleccion[0]}"]`); if (!el) return;
         e.preventDefault(); const r = el.getBoundingClientRect(), o = ed.doc.objetos.find(x => x.id === ed.seleccion[0])!;
@@ -69,17 +71,21 @@ function Atajos() {
       if (e.key === 'Home') { e.preventDefault(); ed.irAPagina(0); return; }
       if (e.key === 'End') { e.preventDefault(); ed.irAPagina(ed.doc.paginas.length - 1); return; }
       if (!ctrl && !e.altKey && k === 'i') { ed.elegirImagen(); return; }
+      if (!ctrl && !e.altKey && k === 'h' && marcarElegido('resaltar')) return;
       if (!ctrl && !e.altKey && TECLAS[k]) ed.setHerramienta(TECLAS[k]);
     };
     const pegar = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement; if (t.isContentEditable || /^(INPUT|TEXTAREA)$/.test(t.tagName) || !ed.doc.paginas.length || document.querySelector('dialog[open]') || ed.vista !== 'documento') return;
-      // Lo último copiado manda: una imagen copiada después, en otra aplicación, se pega como imagen.
-      if (ed.hayCopiados && (e.clipboardData?.getData(TIPO_COPIA) === 'si' || !e.clipboardData?.files.length)) { e.preventDefault(); ed.pegar(); return; }
+      // Lo último copiado manda: una imagen o un texto copiados después se pegan como tales.
+      if (ed.hayCopiados && e.clipboardData?.getData(TIPO_COPIA) === 'si') { e.preventDefault(); ed.pegar(); return; }
       const f = [...(e.clipboardData?.files ?? [])].find(x => x.type.startsWith('image/'));
-      if (f) { e.preventDefault(); ed.insertarImagen(f); }
+      if (f) { e.preventDefault(); ed.insertarImagen(f); return; }
+      const texto = e.clipboardData?.getData('text/plain').replace(/\r/g, '').trim();
+      if (texto) { e.preventDefault(); window.dispatchEvent(new CustomEvent('editor-colocar', { detail: texto.slice(0, 5000) })); }
+      else if (ed.hayCopiados) { e.preventDefault(); ed.pegar(); }
     };
     const copiar = (e: ClipboardEvent) => {
-      const t = e.target as HTMLElement;
+      const t = e.target as HTMLElement; if (getSelection()?.toString()) ed.olvidarCopiados();
       if (t.isContentEditable || /^(INPUT|TEXTAREA)$/.test(t.tagName) || document.querySelector('dialog[open]') || ed.vista !== 'documento' || getSelection()?.toString()) return;
       if (!ed.copiar()) return;
       e.preventDefault(); e.clipboardData?.setData(TIPO_COPIA, 'si');

@@ -12,6 +12,11 @@ export const cssTexto = (e: EstiloTexto, zoom: number): React.CSSProperties => (
 
 let ctx: CanvasRenderingContext2D | null = null;
 export const fuenteCanvas = (e: EstiloTexto, tam = e.tam) => `${e.cursiva ? 'italic ' : ''}${e.negrita ? 700 : 400} ${tam}px ${familiaCss(e.fuente)}`;
+/** Ancho de la línea más larga, con las mismas medidas que se usan al guardar. */
+export function anchoTexto(texto: string, e: EstiloTexto): number {
+  ctx ??= document.createElement('canvas').getContext('2d'); ctx!.font = fuenteCanvas(e); (ctx as any).fontKerning = 'none';
+  return Math.max(0, ...texto.split('\n').map(t => ctx!.measureText(t).width));
+}
 export function altoTexto(o: Pick<ObjTexto, 'texto' | 'estilo' | 'w'>): number {
   ctx ??= document.createElement('canvas').getContext('2d');
   const e = o.estilo; ctx!.font = fuenteCanvas(e); (ctx as any).fontKerning = 'none';

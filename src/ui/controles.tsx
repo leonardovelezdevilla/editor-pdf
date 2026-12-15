@@ -18,6 +18,7 @@ export function Numero({ valor, poner, fin, min = -Infinity, max = Infinity, ...
     setTexto(null); fin?.();
   };
   return <input {...resto} type="number" min={isFinite(min) ? min : undefined} max={isFinite(max) ? max : undefined} value={texto ?? valor}
+    aria-invalid={(texto !== null && texto !== '' && (+texto < min || +texto > max)) || undefined}
     onChange={e => { setTexto(e.target.value); const n = +e.target.value; if (e.target.value !== '' && n >= min && n <= max) poner(n); }}
     onBlur={terminar} onKeyDown={e => { if (e.key === 'Enter') terminar(); resto.onKeyDown?.(e); }} />;
 }

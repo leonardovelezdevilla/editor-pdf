@@ -15,7 +15,7 @@ export type Accion =
   | { t: 'quitar'; zonas: Quitar[] }
   | { t: 'noQuitar'; id: string }
   | { t: 'paginas'; paginas: Pagina[]; objetos?: Obj[]; quitar?: Quitar[] }
-  | { t: 'formulario'; nombre: string; valor: string | boolean }
+  | { t: 'formulario'; nombre: string; valor: string | boolean; sinHistorial?: boolean }
   | { t: 'cancelar' } // vuelve al estado previo a una serie de cambios sin historial
   | { t: 'descartarVacio'; id: string }
   | { t: 'terminarSinCambios'; id: string } // se abrió un párrafo del PDF y no se tocó: todo queda como estaba
@@ -47,7 +47,7 @@ export function reductor(e: Estado, a: Accion): Estado {
     case 'descartarVacio': return e.base && !e.base.objetos.some(o => o.id === a.id) ? reductor(e, { t: 'cancelar' }) : reductor(e, { t: 'borrar', ids: [a.id] });
     case 'reemplazar': {
       const m = new Map(a.cambiados.map(o => [o.id, o]));
-      return conHistorial(e, { ...d, objetos: [...d.objetos.map(o => m.get(o.id) ?? o), ...a.nuevos], quitar: [...d.quitar, ...a.quitar] });
+      return conHistorial(e, { ...d, objetos: [...d.objetos.map(o => m.get(o.id) ?? o).filter(o => o.tipo !== 'texto' || !m.has(o.id) || o.texto.trim()), ...a.nuevos], quitar: [...d.quitar, ...a.quitar] });
     }
     case 'cambiar': {
       const o = d.objetos.find(x => x.id === a.id) as any; if (!o || Object.entries(a.cambios).every(([k, v]) => Object.is(o[k], v))) return e;
@@ -79,7 +79,10 @@ export function reductor(e: Estado, a: Accion): Estado {
       const objetos = (a.objetos ?? d.objetos).filter(o => vivas.has(o.pagina));
       return conHistorial(e, { ...d, paginas: a.paginas, objetos, quitar: (a.quitar ?? d.quitar).filter(q => vivas.has(q.pagina)) });
     }
-    case 'formulario': return conHistorial(e, { ...d, formulario: { ...d.formulario, [a.nombre]: a.valor } });
+    case 'formulario': {
+      const doc = { ...d, formulario: { ...d.formulario, [a.nombre]: a.valor } };
+      return a.sinHistorial ? { ...e, doc, version: e.version + 1, base: e.base ?? d } : conHistorial(e, doc);
+    }
     case 'deshacer': {
       if (e.base) return { doc: e.base, pasado: e.pasado, futuro: [e.doc], version: e.version + 1, base: null };
       if (!e.pasado.length) return e;

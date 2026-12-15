@@ -91,6 +91,20 @@ function borrarSensible(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]) {
   }
 }
 
+/* Dibujos complejos (logotipos, letras hechas con curvas) que una zona cubre solo en parte: su trazo sigue en el archivo.
+   Rayas, recuadros y fondos no revelan nada y no se cuentan. */
+function dibujosEnParte(pagina: M.PDFPage, zonas: Zona[]) {
+  let n = 0;
+  const mirar = (path: M.Path, m: M.Matrix) => {
+    let pasos = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; const pt = (x: number, y: number) => { const X = x * m[0] + y * m[2] + m[4], Y = x * m[1] + y * m[3] + m[5]; x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); };
+    path.walk({ moveTo(x, y) { pt(x, y); pasos++; }, lineTo(x, y) { pt(x, y); pasos++; }, curveTo(a, b, c, d, x, y) { pt(a, b); pt(c, d); pt(x, y); pasos += 2; } });
+    if (pasos > 8 && zonas.some(z => x0 < z.x + z.w && x1 > z.x && y0 < z.y + z.h && y1 > z.y)) n++;
+  };
+  const dev = new mupdf.Device({ fillPath: (p, _r, m) => mirar(p, m), strokePath: (p, _s, m) => mirar(p, m) });
+  try { pagina.run(dev, mupdf.Matrix.identity); } catch { /* página dañada */ }
+  dev.close(); dev.destroy(); return n;
+}
+
 /* Baja la resolución de las fotos que superan la pedida (puntos por pulgada, según el tamaño al que se ven) y las pasa a JPEG.
    No toca máscaras, transparencias por color ni escaneos en blanco y negro, que ya son ligeros. */
 function reducirImagenes(doc: M.PDFDocument, ppp: number) {
@@ -108,6 +122,7 @@ function reducirImagenes(doc: M.PDFDocument, ppp: number) {
     try {
       const o = doc.newIndirect(n);
       if (!o.isStream() || o.get('Subtype').toString() !== '/Image' || o.get('ImageMask').toString() === 'true' || o.get('Mask').isArray()) continue;
+      if (o.get('SMaskInData').isNumber() && o.get('SMaskInData').asNumber()) continue; // JPEG 2000 con la transparencia dentro
       if (o.get('BitsPerComponent').isNumber() && o.get('BitsPerComponent').asNumber() === 1) continue;
       const filtro = o.get('Filter').toString(); if (/CCITT|JBIG2/.test(filtro)) continue;
       const W = o.get('Width').asNumber(), H = o.get('Height').asNumber(), v = visto.get(`${W}x${H}`); if (!v) continue;
@@ -166,10 +181,11 @@ function atender(p: Pedido): unknown {
     }
     case 'borrar': {
       const doc = mupdf.Document.openDocument(p.bytes, 'application/pdf').asPDF()!;
-      for (const [i, zs] of Object.entries(p.zonas)) { const pag = doc.loadPage(+i) as M.PDFPage; borrarSensible(doc, pag, zs); pag.destroy(); }
+      let parciales = 0;
+      for (const [i, zs] of Object.entries(p.zonas)) { const pag = doc.loadPage(+i) as M.PDFPage; borrarSensible(doc, pag, zs); parciales += dibujosEnParte(pag, zs); pag.destroy(); }
       const raiz = doc.getTrailer().get('Root'); raiz.delete('StructTreeRoot'); raiz.delete('MarkInfo'); // la estructura de accesibilidad repite el texto
       const out = doc.saveToBuffer('garbage=compact,compress=yes').asUint8Array().slice(); doc.destroy();
-      return out;
+      return { bytes: out, parciales };
     }
     case 'comprimir': {
       const doc = mupdf.Document.openDocument(p.bytes, 'application/pdf').asPDF()!;

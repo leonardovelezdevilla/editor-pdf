@@ -13,7 +13,7 @@
     "predev": "node scripts/copiar-pdfjs.mjs",
     "prebuild": "node scripts/copiar-pdfjs.mjs",
     "muestras": "node tests/crear-muestras.mjs",
-    "e2e": "node tests/e2e.mjs && node tests/e2e-2.mjs && node tests/e2e-fuentes.mjs && node tests/e2e-offline.mjs && node tests/e2e-dificiles.mjs && node tests/e2e-relleno.mjs && node tests/e2e-mejoras.mjs && node tests/e2e-ronda1.mjs && node tests/e2e-ronda2.mjs && node tests/e2e-ocr.mjs && node tests/e2e-sitios.mjs"
+    "e2e": "node tests/e2e.mjs && node tests/e2e-2.mjs && node tests/e2e-fuentes.mjs && node tests/e2e-offline.mjs && node tests/e2e-dificiles.mjs && node tests/e2e-relleno.mjs && node tests/e2e-mejoras.mjs && node tests/e2e-ronda1.mjs && node tests/e2e-ronda2.mjs && node tests/e2e-ronda2b.mjs && node tests/e2e-ocr.mjs && node tests/e2e-sitios.mjs"
   },
   "dependencies": {
     "@fontsource/arimo": "^5.3.1",

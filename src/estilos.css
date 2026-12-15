@@ -126,6 +126,10 @@ h1, h2, h3 { text-wrap: balance; }
 /* Objetos */
 .obj { position: absolute; cursor: move; }
 .pagina:not(.h-seleccionar):not(.h-editar) .obj { pointer-events: none; }
+/* Dejan elegir el texto que tienen debajo; un clic simple las elige. De las formas huecas se agarra el borde. */
+.h-seleccionar .obj.pasa:not(.sel):not(.editando) { pointer-events: none; }
+.h-seleccionar .obj-forma.pasa :is(rect, ellipse, line) { pointer-events: stroke; }
+.pagina.h-marcar:not(.h-editar) .obj.sel { pointer-events: auto; }
 .obj img { width: 100%; height: 100%; display: block; pointer-events: none; }
 .obj.sel { outline: 2px solid var(--sel); outline-offset: 2px; }
 .obj.editando { outline: 2px solid var(--sel); outline-offset: 2px; cursor: text; }
@@ -137,6 +141,8 @@ h1, h2, h3 { text-wrap: balance; }
 .marca-resaltar { background: var(--c); opacity: .45; mix-blend-mode: multiply; }
 .marca-subrayar { border-bottom: max(1.5px, 0.08em) solid var(--c); }
 .marca-tachar { background: linear-gradient(transparent calc(50% - 1px), var(--c) calc(50% - 1px), var(--c) calc(50% + 1px), transparent calc(50% + 1px)); }
+.marca-subrayar.lado-90 { border-bottom: 0; border-left: 1.5px solid var(--c); } .marca-subrayar.lado-180 { border-bottom: 0; border-top: 1.5px solid var(--c); } .marca-subrayar.lado-270 { border-bottom: 0; border-right: 1.5px solid var(--c); }
+.marca-tachar:is(.lado-90, .lado-270) { background: linear-gradient(to right, transparent calc(50% - 1px), var(--c) calc(50% - 1px), var(--c) calc(50% + 1px), transparent calc(50% + 1px)); }
 .nota-icono { width: 100%; height: 100%; border-radius: 4px 4px 4px 0; box-shadow: 0 1px 3px rgba(0,0,0,.3); display: grid; place-items: center; }
 .nota-icono svg { width: 70%; height: 70%; }
 .svg-obj { width: 100%; height: 100%; display: block; overflow: visible; pointer-events: none; }
@@ -174,11 +180,13 @@ h1, h2, h3 { text-wrap: balance; }
 
 /* Formularios */
 .campo-form { position: absolute; border: 1px solid rgba(47, 75, 209, .45); background: rgba(225, 232, 255, .55); color: #111; padding: 0 3px; border-radius: 2px; font-family: Arial, Helvetica, sans-serif; resize: none; }
+.campo-form { color-scheme: light; } .campo-form option { background: #fff; color: #111; }
 .campo-form:focus { outline: 2px solid #2f4bd1; background: rgba(255, 255, 255, .92); }
 .campo-form.casilla { padding: 0; margin: 0; accent-color: #2f4bd1; }
 
 /* Propiedades */
 .props { background: var(--surface); border-left: 1px solid var(--line); overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.props > * { flex: none; }
 .props h2 { font-size: 15px; margin: 0; font-weight: 650; }
 .ayuda { margin: 0; color: var(--text-2); font-size: 13px; }
 .campo { display: grid; gap: 6px; min-width: 0; }
@@ -319,6 +327,7 @@ kbd { font: 11px var(--font); border: 1px solid var(--line); border-bottom-width
 .firmas-guardadas { display: flex; gap: 8px; flex-wrap: wrap; }
 .firma-g { display: flex; align-items: center; }
 .firma-g .btn-borde { height: 52px; padding: 4px 10px; background: #fff; }
+.firma-g .btn-borde:hover:not(:disabled) { background: #fff; border-color: var(--accent); }
 .firma-g img { max-height: 40px; max-width: 150px; }
 .muestra-marca { height: 110px; border: 1px solid var(--line); border-radius: 8px; background: #fff; display: grid; place-items: center; overflow: hidden; font-weight: 700; font-family: Arial, sans-serif; }
 .lista-herr { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
@@ -332,7 +341,7 @@ kbd { font: 11px var(--font); border: 1px solid var(--line); border-bottom-width
 .tabla-atajos td:first-child { width: 46%; }
 
 /* Texto del PDF que se puede elegir: capa transparente de pdf.js encima de la página. */
-.textLayer { position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial; letter-spacing: normal; word-spacing: normal; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; --total-scale-factor: calc(var(--zoom) * var(--unidad, 1)); --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.textLayer { --scale-round-x: 1px; --scale-round-y: 1px; position: absolute; top: 0; left: 0; z-index: 0; overflow: clip; line-height: 1; text-align: initial; letter-spacing: normal; word-spacing: normal; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; --total-scale-factor: calc(var(--zoom) * var(--unidad, 1)); --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
 .textLayer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
 .textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
 .textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
@@ -367,6 +376,12 @@ body.eligiendo-texto .fin-texto { top: 0; }
   .props .atajos { display: none; }
 }
 @media (max-width: 760px) { .etq, .zoom-val { display: none; } .cabecera .btn { padding: 0 8px; } .barra-texto .btn { padding: 0 7px; font-size: 12px; } .lista-herr { grid-template-columns: 1fr; } }
+/* Los avisos no tapan las propiedades ni el control de página. */
+@media (min-width: 981px) { .app:not(.vacia) .avisos { right: 288px; bottom: 76px; } }
+@media (max-width: 980px) { .guardar.pendiente { position: relative; } .guardar.pendiente::after { content: ''; position: absolute; top: -3px; right: -3px; width: 11px; height: 11px; border-radius: 50%; background: #f0a020; border: 2px solid var(--surface); } }
+@media (max-width: 980px) { .avisos { bottom: auto; top: 60px; } }
+@media (max-width: 480px) { .barra-texto .btn svg { display: none; } }
+@media (max-width: 1440px) { .org-barra { gap: 2px; padding-inline: 10px; } .org-barra .btn { padding: 0 8px; } .org-sel { min-width: 0; } }
 @media (max-width: 480px) { .cabecera .secundario { display: none; } .cabecera .btn { padding: 0 5px; min-width: 36px; } .cabecera { gap: 0; } .dialogo footer { flex-wrap: wrap; } }
 /* Pantallas bajas: las herramientas caben sin desplazarse. */
 @media (max-height: 800px) { .herr { min-height: 46px; padding: 4px 2px; gap: 2px; font-size: 11px; } .herr .i { width: 18px; height: 18px; } .riel { padding: 2px 6px; } .riel-grupo { padding: 2px 0; gap: 1px; } }

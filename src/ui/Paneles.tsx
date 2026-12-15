@@ -6,10 +6,12 @@ import { ColorLibre, Numero, Rango, flechas } from './controles';
 import { Icono } from './Icono';
 import { PaginaVista, ObjetoVista } from './Pagina';
 import { paginaPdf, renderizar } from '../core/pdf';
+import { zonaParaTapar } from '../core/exportar';
 import { ErrorImagen, recurso, importarImagen } from '../core/recursos';
 import { estadoMotor, alCambiarMotor } from '../core/motor';
 import { SELLOS, cambiosSello, textoFecha, type FormatoFecha, type QueRelleno } from '../core/relleno';
 import { ENTERA, alinear, angulo360, conTam, recortada, seGira, type Alineacion } from '../core/geometria';
+import { marcarElegido } from './TextoOriginal';
 import { ListaIndice, useIndice } from './Indice';
 import { usePorPagina } from './porPagina';
 import type { Corte, Herramienta, Obj, ObjTexto, Pagina, EstiloTexto, Quitar } from '../core/tipos';
@@ -37,7 +39,7 @@ export function Cabecera() {
     <header className="cabecera">
       <div className="logo" aria-hidden="true"><b>PDF</b><span>Editor</span></div>
       <button className="btn btn-borde" onClick={() => ed.elegirArchivos(false)} title="Abrir (Ctrl+O)"><Icono n="abrir" /><span className="etq">Abrir</span></button>
-      {hay && <div className={`archivo${ed.guardado ? "" : " pendiente"}`}><strong title={ed.doc.nombre}>{ed.doc.nombre || 'Documento'}</strong><small>{ed.guardado ? "Todo guardado" : "Cambios sin guardar"}</small></div>}
+      {hay && <div className={`archivo${ed.guardado ? "" : " pendiente"}`}><strong title={ed.doc.nombre}>{ed.doc.nombre || 'Documento'}</strong><small>{!ed.guardado ? "Cambios sin guardar" : ed.estado.pasado.length ? "Todo guardado" : "Sin cambios"}</small></div>}
       <span className="sep" />
       <div className="grupo">
         <button className="btn btn-icono" onClick={() => ed.despachar({ t: 'deshacer' })} disabled={!ed.estado.pasado.length} title="Deshacer (Ctrl+Z)" aria-label="Deshacer"><Icono n="deshacer" /></button>
@@ -62,7 +64,7 @@ export function Cabecera() {
       <button className="btn btn-icono secundario" onClick={cambiarTema} aria-label={tema === 'oscuro' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'} title="Modo claro u oscuro"><Icono n={tema === 'oscuro' ? 'sol' : 'luna'} /></button>
       <button className="btn btn-icono secundario" onClick={() => ed.setDialogo({ tipo: 'ayuda' })} aria-label="Ayuda y atajos" title="Ayuda"><Icono n="info" /></button>
       <span className="sep" />
-      <button className="btn btn-primario" disabled={!hay} onClick={() => ed.guardarPdf()} title="Guardar PDF (Ctrl+S)"><Icono n="descargar" /><span>Guardar<span className="etq"> PDF</span></span></button>
+      <button className={`btn btn-primario guardar${ed.guardado ? '' : ' pendiente'}`} disabled={!hay} onClick={() => ed.guardarPdf()} title={ed.guardado ? 'Guardar PDF (Ctrl+S)' : 'Guardar PDF (Ctrl+S). Hay cambios sin guardar'}><Icono n="descargar" /><span>Guardar<span className="etq"> PDF</span></span></button>
     </header>
   );
 }
@@ -92,7 +94,9 @@ export function Riel() {
     if (ed.vista === 'paginas') ed.setVista('documento');
     if (g.h === 'imagen') { ed.elegirImagen(); return; }
     if (g.h === 'firma') { ed.setDialogo({ tipo: 'firma' }); return; }
-    const h = g.sub ? (ultimo[g.h] ?? g.h) : g.h; ed.setHerramienta(h);
+    const h = g.sub ? (ultimo[g.h] ?? g.h) : g.h;
+    if (g.h === 'resaltar' && marcarElegido(h as 'resaltar')) return; // con texto elegido, se marca directamente
+    ed.setHerramienta(h);
   };
   useEffect(() => { const g = GRUPOS.flat().find(g => g.sub?.includes(ed.herramienta)); if (g) setUltimo(u => ({ ...u, [g.h]: ed.herramienta })); }, [ed.herramienta]);
   return (
@@ -129,7 +133,7 @@ export const Miniatura = memo(function Miniatura({ p, ancho = 96, objetos, zonas
       <div style={{ width: ancho, height: p.alto * esc, transform: p.giro ? `rotate(${p.giro}deg)` : undefined }}>
         {p.origen.tipo === 'imagen' ? <img src={recurso(p.origen.recurso)?.url} alt="" /> : <canvas ref={c} />}
         {conCambios && <div className="mini-capa">
-          {zonas.map(q => <div key={q.id} style={{ position: 'absolute', left: q.x * esc, top: q.y * esc, width: q.w * esc, height: q.h * esc, background: q.fondo ?? (q.que === 'todo' ? '#000' : '#fff') }} />)}
+          {zonas.map(q => ({ q, r: zonaParaTapar(q) })).map(({ q, r }) => <div key={q.id} style={{ position: 'absolute', left: r.x * esc, top: r.y * esc, width: r.w * esc, height: r.h * esc, background: q.fondo ?? (q.que === 'todo' ? '#000' : '#fff') }} />)}
           {objetos.map(o => <ObjetoVista key={o.id} o={o} zoom={esc} sel={false} editando={false} alTerminar={nada} />)}
         </div>}
       </div>
@@ -141,6 +145,11 @@ export function Miniaturas() {
   const ed = useEditor();
   const objsDe = usePorPagina(ed.doc.objetos), zonasDe = usePorPagina(ed.doc.quitar), ref = useRef<HTMLElement>(null);
   const indice = useIndice(ed.doc.paginas), [verIndice, setVerIndice] = useState(false), enIndice = verIndice && indice.length > 0;
+  useEffect(() => { // la miniatura de la página actual siempre a la vista
+    const l = ref.current, m = l?.querySelector<HTMLElement>('.mini[aria-current="true"]'); if (!l || !m || l.contains(document.activeElement)) return;
+    const a = m.getBoundingClientRect(), b = l.getBoundingClientRect();
+    if (a.top < b.top + 8) l.scrollTop += a.top - b.top - 40; else if (a.bottom > b.bottom - 8) l.scrollTop += a.bottom - b.bottom + 40;
+  }, [ed.paginaActual, enIndice]);
   const teclaMini = (e: React.KeyboardEvent, i: number) => {
     const a = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : -1; if (a < 0 || a >= ed.doc.paginas.length) return;
     e.preventDefault(); ed.irAPagina(a); ref.current!.querySelectorAll<HTMLElement>('.mini')[a].focus();
@@ -317,7 +326,7 @@ export function Propiedades() {
       {h === 'texto' && <>
         <label className="check-fila"><input type="checkbox" checked={ed.imitarCercano} onChange={e => ed.setImitarCercano(e.target.checked)} />Imitar el texto de al lado (fuente, tamaño y color)</label>
         <p className="ayuda">{ed.imitarCercano ? 'Al hacer clic junto a un texto del PDF, el nuevo texto copiará su estilo. Si no hay texto cerca, se usa el de abajo.' : 'Se usará este estilo:'}</p>
-        <EstiloTextoControles e={ed.estiloNuevo} poner={c => ed.setEstiloNuevo({ ...ed.estiloNuevo, ...c })} /></>}
+        <EstiloTextoControles e={ed.estiloNuevo} poner={c => { ed.setEstiloNuevo({ ...ed.estiloNuevo, ...c }); if (ed.imitarCercano && Object.keys(c).some(k => k !== 'alinear')) ed.setImitarCercano(false); }} /></>}
     </>;
   }
   return (
@@ -494,13 +503,13 @@ function NavPagina() {
 }
 
 function Inicio() {
-  const ed = useEditor();
+  const ed = useEditor(), [seguro, setSeguro] = useState('');
   return (
     <section className="inicio" aria-labelledby="titulo-inicio">
       {ed.copias.length > 0 && <div className="recuperar" role="group" aria-label="Trabajos sin guardar">
         <strong>{ed.copias.length > 1 ? 'Tienes trabajos sin guardar' : 'Tienes un trabajo sin guardar'}</strong>
         {ed.copias.map(c => <div key={c.id} className="copia"><span><b>{c.nombre || 'Documento'}</b><small>{c.paginas} página{c.paginas > 1 ? 's' : ''} · {new Date(c.fecha).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })}</small></span>
-          <button className="btn btn-primario" onClick={() => ed.recuperar(c.id)}>Recuperar</button><button className="btn" onClick={() => ed.descartarCopia(c.id)}>Descartar</button></div>)}
+          <button className="btn btn-primario" onClick={() => ed.recuperar(c.id)}>Recuperar</button><button className={`btn${seguro === c.id ? ' peligro' : ''}`} onBlur={() => setSeguro('')} onClick={() => (seguro === c.id ? ed.descartarCopia(c.id) : setSeguro(c.id))}>{seguro === c.id ? 'Sí, borrar' : 'Descartar'}</button></div>)}
       </div>}
       <div className="soltar">
         <Icono n="subir" className="i-grande" />

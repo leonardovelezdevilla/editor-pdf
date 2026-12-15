@@ -40,8 +40,8 @@ export function CamposFormulario({ p, zoom, formulario }: { p: Pagina; zoom: num
     const etiqueta = c.ayuda || `Campo ${c.nombre}`;
     if (c.tipo === 'texto') {
       const P = c.multilinea ? 'textarea' : 'input';
-      return <P key={c.id + '|' + String(valor(c))} className="campo-form" style={css} aria-label={etiqueta} disabled={c.soloLectura} defaultValue={String(valor(c))} maxLength={c.max} title={c.ayuda}
-        onBlur={(e: any) => poner(c, e.currentTarget.value)} onKeyDown={(e: any) => { if (!e.ctrlKey && !e.metaKey) e.stopPropagation(); if (e.key === 'Enter' && !c.multilinea) e.currentTarget.blur(); }} />;
+      return <P key={c.id} className="campo-form" style={css} aria-label={etiqueta} disabled={c.soloLectura} value={String(valor(c))} maxLength={c.max} title={c.ayuda}
+        onChange={(e: any) => despachar({ t: 'formulario', nombre: clave(c), valor: e.currentTarget.value, sinHistorial: true })} onBlur={() => despachar({ t: 'confirmar' })} onKeyDown={(e: any) => { if (!e.ctrlKey && !e.metaKey) e.stopPropagation(); if (e.key === 'Enter' && !c.multilinea) e.currentTarget.blur(); }} />;
     }
     if (c.tipo === 'casilla') return <input key={c.id} type="checkbox" className="campo-form casilla" style={css} aria-label={etiqueta} disabled={c.soloLectura} checked={valor(c) === true || (!!valor(c) && valor(c) === c.exportar)} onChange={e => poner(c, e.currentTarget.checked ? c.exportar ?? true : c.exportar ? '' : false)} />;
     if (c.tipo === 'radio') return <input key={c.id} type="radio" name={`${p.id}-${c.nombre}`} className="campo-form casilla" style={css} aria-label={`${etiqueta}: ${c.exportar}`} disabled={c.soloLectura} checked={valor(c) === c.exportar} onChange={() => poner(c, c.exportar!)} />;

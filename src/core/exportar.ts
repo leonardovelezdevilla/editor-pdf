@@ -4,7 +4,7 @@ import {
   PDFTextField, PDFCheckBox, PDFDropdown, PDFRadioGroup, PDFOptionList, PDFHexString, PDFName, PDFForm
 } from 'pdf-lib';
 import { SELLO, basesSello } from './relleno';
-import type { Documento, Obj, ObjTexto, EstiloTexto, Pagina, Quitar } from './tipos';
+import type { Documento, Obj, ObjTexto, ObjTinta, EstiloTexto, Pagina, Quitar } from './tipos';
 import { nuevoId } from './tipos';
 import { archivo } from './pdf';
 import { recurso, recortarImagen } from './recursos';
@@ -171,9 +171,10 @@ async function dibujarObjeto(doc: PDFDocument, pag: PDFPage, c: Caja, o: Obj, ca
     case 'tapar': pag.drawRectangle({ x: bx, y: by, width: o.w, height: o.h, color: hexARgb(o.color), rotate: rot }); return;
     case 'marca': {
       if (o.modo === 'resaltar') { pag.drawRectangle({ x: bx, y: by, width: o.w, height: o.h, color: hexARgb(o.color), opacity: 0.45, blendMode: BlendMode.Multiply, rotate: rot }); return; }
-      const yy = o.modo === 'subrayar' ? o.y + o.h - 1 : o.y + o.h / 2;
-      const a = aPdf(c, o.x, yy), b = aPdf(c, o.x + o.w, yy);
-      pag.drawLine({ start: { x: a[0], y: a[1] }, end: { x: b[0], y: b[1] }, thickness: Math.max(1, o.h / 12), color: hexARgb(o.color) });
+      // «Abajo» del texto: a la izquierda si está girado 90°, arriba si 180°, a la derecha si 270°.
+      const lado = o.lado ?? 0, vertical = lado % 180 !== 0, grueso = vertical ? o.w : o.h, k = o.modo === 'tachar' ? grueso / 2 : lado === 90 || lado === 180 ? 1 : grueso - 1;
+      const a = vertical ? aPdf(c, o.x + k, o.y) : aPdf(c, o.x, o.y + k), b = vertical ? aPdf(c, o.x + k, o.y + o.h) : aPdf(c, o.x + o.w, o.y + k);
+      pag.drawLine({ start: { x: a[0], y: a[1] }, end: { x: b[0], y: b[1] }, thickness: Math.max(1, grueso / 12), color: hexARgb(o.color) });
       return;
     }
     case 'forma': {
@@ -292,6 +293,28 @@ async function apariencia(pdf: PDFDocument, form: PDFForm, c: PDFTextField | PDF
   form.markFieldAsClean(c.ref);
 }
 
+/* Campos que el PDF marca como ocultos o que no se ven en pantalla. */
+const OCULTO = 2 | 32;
+const ocultos = (pdf: PDFDocument) => pdf.getForm().getFields().filter(c => c.acroField.getWidgets().some(w => ((w.dict.lookup(PDFName.of('F')) as any)?.asNumber?.() ?? 0) & OCULTO));
+const tieneOcultos = (pdf: PDFDocument) => ocultos(pdf).length > 0;
+const quitarOcultos = (pdf: PDFDocument) => ocultos(pdf).forEach(c => { try { pdf.getForm().removeField(c); } catch { /* campo mal formado */ } });
+
+/* Un trazo a lápiz que entra en una zona de datos sensibles se corta: lo de dentro no llega al archivo. */
+function cortarTrazos(o: ObjTinta, zonas: Quitar[]): ObjTinta {
+  const sx = o.w / (o.w0 || 1), sy = o.h / (o.h0 || 1), cx = o.x + o.w / 2, cy = o.y + o.h / 2, m = o.grosor / 2 + 0.5;
+  const dentro = (x: number, y: number) => { const [a, b] = rotar(o.x + x * sx - cx, o.y + y * sy - cy, o.angulo ?? 0), X = cx + a, Y = cy + b; return zonas.some(z => X > z.x - m && X < z.x + z.w + m && Y > z.y - m && Y < z.y + z.h + m); };
+  const trazos: number[][] = [];
+  for (const t of o.trazos) {
+    let va: number[] = []; const soltar = () => { if (va.length >= 4) trazos.push(va); va = []; };
+    for (let i = 0; i + 1 < t.length; i += 2) {
+      const n = i ? Math.max(1, Math.ceil(Math.hypot((t[i] - t[i - 2]) * sx, (t[i + 1] - t[i - 1]) * sy) / 2)) : 1; // se mira cada 2 puntos, no solo en los extremos
+      for (let k = 1; k <= n; k++) { const x = i ? t[i - 2] + (t[i] - t[i - 2]) * k / n : t[i], y = i ? t[i - 1] + (t[i + 1] - t[i - 1]) * k / n : t[i + 1]; if (dentro(x, y)) soltar(); else if (k === n || !va.length) va.push(x, y); else if (dentro(i ? t[i - 2] + (t[i] - t[i - 2]) * (k + 1) / n : x, i ? t[i - 1] + (t[i + 1] - t[i - 1]) * (k + 1) / n : y)) va.push(x, y); }
+    }
+    soltar();
+  }
+  return { ...o, trazos };
+}
+
 /* ---------- Tubería principal ---------- */
 export async function exportarDocumento(d: Documento): Promise<Resultado> {
   const avisos = new Set<string>();
@@ -310,7 +333,7 @@ export async function exportarDocumento(d: Documento): Promise<Resultado> {
   for (const q of d.quitar) {
     const p = pagPorId.get(q.pagina); if (!p || q.que === 'todo') continue; // los datos sensibles se borran al final, sobre el resultado
     if (p.origen.tipo !== 'pdf') { objetosExtra.push(taparCon(q)); continue; }
-    if (q.fondo) objetosExtra.push({ id: nuevoId(), tipo: 'tapar', pagina: q.pagina, x: q.x, y: q.y, w: q.w, h: q.h, color: q.fondo });
+    if (q.fondo) objetosExtra.push({ id: nuevoId(), tipo: 'tapar', pagina: q.pagina, ...(q.linea ?? { x: q.x, y: q.y, w: q.w, h: q.h }), color: q.fondo });
     (zonasPag.get(p.id) ?? zonasPag.set(p.id, []).get(p.id)!).push({ x: q.x, y: q.y, w: q.w, h: q.h, que: q.que });
   }
   for (const p of d.paginas) {
@@ -369,8 +392,8 @@ export async function exportarDocumento(d: Documento): Promise<Resultado> {
     const conValores = async () => { const x = await cargar(clave); await rellenar(x, archivoDe(clave), d.formulario, avisos); return x; };
     let pdf = await conValores(); // también las copias de una página de la base
     if (tieneCampos(pdf)) {
-      try { pdf.getForm().flatten(); }
-      catch { try { pdf = await PDFDocument.load(await aplanar(await (await conValores()).save({ updateFieldAppearances: false }), false, true), { updateMetadata: false }); } catch { pdf = await conValores(); } }
+      try { if (tieneOcultos(pdf)) throw new Error('Campos ocultos'); pdf.getForm().flatten(); } // pdf-lib dibujaría también los ocultos; el motor no
+      catch { try { pdf = await PDFDocument.load(await aplanar(await (await conValores()).save({ updateFieldAppearances: false }), false, true), { updateMetadata: false }); } catch { pdf = await conValores(); quitarOcultos(pdf); try { pdf.getForm().flatten(); } catch { /* se quedan como campos */ } } }
       avisos.add(archivoDe(clave) === (base && archivoDe(base)) ? 'En las páginas duplicadas, los campos del formulario quedaron fijos con lo que tienen escrito.' : `Los campos del formulario de «${archivo(archivoDe(clave)).nombre}» quedaron fijos con lo que tienen escrito.`);
     }
     // Una sola copia por origen: las fuentes e imágenes compartidas no se repiten en cada página.
@@ -406,7 +429,8 @@ export async function exportarDocumento(d: Documento): Promise<Resultado> {
     }
     // UserUnit (planos grandes): la vista mide en puntos reales y el contenido, en unidades de la página.
     const u = p.origen.tipo === 'pdf' ? (pg.node.lookup(PDFName.of('UserUnit')) as any)?.asNumber?.() || 1 : 1;
-    for (const o of objs) await dibujarObjeto(out, pg, caja, u === 1 ? o : escalado(o, 1 / u), cache, imgs, avisos);
+    const secretas = d.quitar.filter(q => q.pagina === p.id && q.que === 'todo');
+    for (const o0 of objs) { const o = o0.tipo === 'tinta' && secretas.length ? cortarTrazos(o0, secretas) : o0; await dibujarObjeto(out, pg, caja, u === 1 ? o : escalado(o, 1 / u), cache, imgs, avisos); }
   }
 
   out.setProducer('Editor PDF'); out.setModificationDate(new Date());
@@ -426,7 +450,10 @@ export async function exportarDocumento(d: Documento): Promise<Resultado> {
     sensibles[i] = zs.map(({ x, y, w, h }) => ({ que: 'todo', ...(p.giro === 90 ? { x: p.alto - y - h, y: x, w: h, h: w } : p.giro === 180 ? { x: p.ancho - x - w, y: p.alto - y - h, w, h } : p.giro === 270 ? { x: y, y: p.ancho - x - w, w: h, h: w } : { x, y, w, h }) }));
   });
   if (Object.keys(sensibles).length) {
-    try { bytes = await borrarZonas(bytes, sensibles); }
+    try {
+      const r = await borrarZonas(bytes, sensibles); bytes = r.bytes;
+      if (r.parciales) avisos.add('Un dibujo o logotipo quedó cubierto solo en parte, y su trazo completo sigue dentro del archivo. Si también es un dato sensible, marca una zona que lo cubra entero y guarda otra vez.');
+    }
     catch { throw new ErrorExportar('Este equipo no puede cargar el motor que borra datos sensibles, así que no se guardó nada: solo quedarían tapados. Quita las zonas marcadas o guarda desde otro equipo.'); }
     avisos.add('Datos borrados. Revisa también el título del documento y el nombre del archivo: pueden repetir lo que borraste.');
   }
@@ -455,7 +482,8 @@ function cajaDe(pg: PDFPage, p: Pagina): Caja {
 
 /* Sin motor, lo quitado se tapa. Las zonas de texto son finas (para que el borrado real no toque las líneas vecinas);
    para taparlo hay que cubrir la línea completa, con acentos y colas de letras. */
-export function zonaParaTapar(q: Pick<Quitar, 'x' | 'y' | 'w' | 'h' | 'que' | 'girado'>) {
+export function zonaParaTapar(q: Pick<Quitar, 'x' | 'y' | 'w' | 'h' | 'que' | 'girado' | 'linea'>) {
+  if (q.linea) return q.linea;
   if (q.que !== 'texto' || q.girado) return { x: q.x, y: q.y, w: q.w, h: q.h };
   const lh = q.h / 0.6, ly = q.y - lh * 0.2;
   return { x: q.x - 1, y: ly - lh * 0.12, w: q.w + 2, h: lh * 1.22 };

@@ -60,7 +60,7 @@ export async function redactarArchivo(id: string, bytes: Uint8Array, zonas: Reco
 }
 /** ppp: resolución máxima de las fotos; 0 = sin perder calidad. */
 export const comprimir = (bytes: Uint8Array, ppp: number) => pedir<Uint8Array>({ op: 'comprimir', bytes: bytes.slice(), ppp });
-export const borrarZonas = (bytes: Uint8Array, zonas: Record<number, Zona[]>) => pedir<Uint8Array>({ op: 'borrar', bytes: bytes.slice(), zonas });
+export const borrarZonas = (bytes: Uint8Array, zonas: Record<number, Zona[]>) => pedir<{ bytes: Uint8Array; parciales: number }>({ op: 'borrar', bytes: bytes.slice(), zonas });
 export const aplanar = (bytes: Uint8Array, anotaciones: boolean, campos: boolean) => pedir<Uint8Array>({ op: 'aplanar', bytes: bytes.slice(), anotaciones, campos });
 export const cifrar = (bytes: Uint8Array, usuario: string, propietario: string) => pedir<Uint8Array>({ op: 'cifrar', bytes: bytes.slice(), usuario, propietario });
 export const descifrar = (bytes: Uint8Array, clave: string) => pedir<Uint8Array>({ op: 'descifrar', bytes: bytes.slice(), clave });

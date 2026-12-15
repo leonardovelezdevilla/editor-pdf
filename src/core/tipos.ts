@@ -27,7 +27,7 @@ export interface ObjTexto extends ObjBase { tipo: 'texto'; texto: string; estilo
 export interface ObjImagen extends ObjBase { tipo: 'imagen'; recurso: string; deOriginal?: boolean; corte?: Corte }
 /* trazos relativos a (x,y) medidos sobre una caja w0×h0; se estiran a w×h al redimensionar */
 export interface ObjTinta extends ObjBase { tipo: 'tinta'; trazos: number[][]; w0: number; h0: number; color: string; grosor: number }
-export interface ObjMarca extends ObjBase { tipo: 'marca'; modo: 'resaltar' | 'subrayar' | 'tachar'; color: string }
+export interface ObjMarca extends ObjBase { tipo: 'marca'; modo: 'resaltar' | 'subrayar' | 'tachar'; color: string; /** dirección del texto marcado (90, 180 o 270 en páginas con /Rotate) */ lado?: number }
 export interface ObjForma extends ObjBase { tipo: 'forma'; forma: 'rect' | 'elipse' | 'linea' | 'flecha'; color: string; grosor: number; relleno: string | null }
 export interface ObjNota extends ObjBase { tipo: 'nota'; texto: string; color: string }
 export interface ObjTapar extends ObjBase { tipo: 'tapar'; color: string }
@@ -40,7 +40,7 @@ export type TipoObj = Obj['tipo'];
 
 /* Zonas del contenido original que se eliminan de verdad al exportar (redacción con MuPDF). */
 /** girado: zona de una línea de texto que no es horizontal en la vista (se tapa tal cual). */
-export interface Quitar extends Rect { id: string; pagina: string; que: 'texto' | 'imagen' | 'todo'; negro?: boolean; girado?: boolean; /** color con que se cubre la imagen de un escaneo */ fondo?: string }
+export interface Quitar extends Rect { id: string; pagina: string; que: 'texto' | 'imagen' | 'todo'; negro?: boolean; girado?: boolean; /** color con que se cubre la imagen de un escaneo */ fondo?: string; /** línea completa, para taparla cuando no se puede borrar (x, y, w, h son solo su franja central) */ linea?: Rect }
 
 export type OrigenPagina =
   | { tipo: 'pdf'; archivo: string; indice: number }

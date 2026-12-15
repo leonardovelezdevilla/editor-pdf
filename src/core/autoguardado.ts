@@ -90,6 +90,8 @@ export const leerCopia = (id: string): Promise<Copia | undefined> => tx<Copia>('
 export const borrarCopia = (id: string) => enFila(() => tx<void>('readwrite', s => { const r = s.delete(clave(id)); r.onsuccess = () => limpiar(s); })).catch(() => undefined);
 
 /** Marca la copia como «en uso» mientras el documento siga abierto en esta pestaña. Devuelve cómo soltarla. */
+/** ¿Está abierta en otra pestaña? */
+export async function copiaOcupada(id: string) { try { return !!(await navigator.locks.query()).held?.some(l => l.name === CANDADO + id); } catch { return false; } }
 export function ocuparCopia(id: string): () => void {
   let soltar = () => {};
   try { navigator.locks?.request(CANDADO + id, () => new Promise<void>(ok => { soltar = ok; })).catch(() => {}); } catch { /* navegador sin candados */ }

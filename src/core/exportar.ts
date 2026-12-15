@@ -1,14 +1,15 @@
 /* Exportación: 1) MuPDF borra de verdad lo quitado, 2) pdf-lib arma páginas y dibuja los objetos nuevos. */
 import {
-  PDFDocument, PDFPage, StandardFonts, PDFFont, rgb, degrees, popGraphicsState, BlendMode, LineCapStyle,
+  PDFDocument, PDFPage, StandardFonts, PDFFont, rgb, degrees, BlendMode, LineCapStyle,
   PDFTextField, PDFCheckBox, PDFDropdown, PDFRadioGroup, PDFOptionList, PDFHexString, PDFName, PDFForm
 } from 'pdf-lib';
 import { SELLO, basesSello } from './relleno';
 import type { Documento, Obj, ObjTexto, EstiloTexto, Pagina, Quitar } from './tipos';
+import { nuevoId } from './tipos';
 import { archivo } from './pdf';
 import { recurso, recortarImagen } from './recursos';
 import { rotar } from './geometria';
-import { cerrarLimpio, copiarPaginas, estadoAbierto, reordenar } from './ensamblar';
+import { cerrarLimpio, copiarPaginas, aislar, reordenar } from './ensamblar';
 import { aplanar, borrarZonas, redactarArchivo, estadoMotor, iniciarMotor, type Zona } from './motor';
 import fontkit from '@pdf-lib/fontkit';
 import { ALFABETOS, bytesRespaldo, defFuente, bytesFuente, cargarFuente, familiaCss, type Variante } from './fuentes';
@@ -309,6 +310,7 @@ export async function exportarDocumento(d: Documento): Promise<Resultado> {
   for (const q of d.quitar) {
     const p = pagPorId.get(q.pagina); if (!p || q.que === 'todo') continue; // los datos sensibles se borran al final, sobre el resultado
     if (p.origen.tipo !== 'pdf') { objetosExtra.push(taparCon(q)); continue; }
+    if (q.fondo) objetosExtra.push({ id: nuevoId(), tipo: 'tapar', pagina: q.pagina, x: q.x, y: q.y, w: q.w, h: q.h, color: q.fondo });
     (zonasPag.get(p.id) ?? zonasPag.set(p.id, []).get(p.id)!).push({ x: q.x, y: q.y, w: q.w, h: q.h, que: q.que });
   }
   for (const p of d.paginas) {
@@ -336,7 +338,7 @@ export async function exportarDocumento(d: Documento): Promise<Resultado> {
       try { if (!ok) throw new Error(); bytesDe.set(clave, await redactarArchivo(id, archivo(id).bytes, zonas)); }
       catch {
         avisos.add('El motor avanzado no está disponible: el contenido reemplazado se tapó con blanco en lugar de borrarse. Sigue existiendo debajo.');
-        for (const q of d.quitar) if (clavePag.get(q.pagina) === clave) objetosExtra.push(taparCon(q));
+        for (const q of d.quitar) if (clavePag.get(q.pagina) === clave && !q.fondo) objetosExtra.push(taparCon(q));
         bytesDe.set(clave, archivo(id).bytes);
       }
     }
@@ -400,9 +402,7 @@ export async function exportarDocumento(d: Documento): Promise<Resultado> {
     const objs = todos.filter(o => o.pagina === p.id).sort((a, b) => orden(a) - orden(b));
     // Aísla el contenido original (q … Q): si deja la matriz cambiada, lo nuevo no sale desplazado.
     if (objs.length && p.origen.tipo === 'pdf') {
-      let abierto = 0; try { abierto = estadoAbierto(pg); } catch { /* contenido ilegible: se deja como está */ }
-      for (let k = 0; k <= Math.max(0, -abierto); k++) pg.translateContent(0, 0);
-      if (abierto > 0) pg.pushOperators(...Array.from({ length: abierto }, popGraphicsState));
+      aislar(pg);
     }
     // UserUnit (planos grandes): la vista mide en puntos reales y el contenido, en unidades de la página.
     const u = p.origen.tipo === 'pdf' ? (pg.node.lookup(PDFName.of('UserUnit')) as any)?.asNumber?.() || 1 : 1;

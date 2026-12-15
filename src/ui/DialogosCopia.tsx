@@ -4,12 +4,14 @@ import { pesoLegible, useEditor } from './Editor';
 import { Dialogo, ErrorTexto } from './Dialogo';
 import { Icono } from './Icono';
 import { Numero, flechas } from './controles';
-import { bloquesDe, colorDe } from './Pagina';
+import { bloquesDe, colorDe, fondoDe } from './Pagina';
 import { altoTexto } from './texto';
 import { objetoDeBloque } from './bloque';
 import { aplanar, comprimir } from '../core/motor';
 import { exportarDocumento, ErrorExportar } from '../core/exportar';
 import { ErrorGuardar, guardarArchivo } from '../core/entorno';
+import { Cancelado, paginasSinTexto, reconocer, type Avance } from '../core/ocr';
+import { aExcel } from '../core/excel';
 import { crearZip } from '../core/zip';
 import { paginaPdf, renderizar } from '../core/pdf';
 import { cargarFuente } from '../core/fuentes';
@@ -117,6 +119,58 @@ export function DividirDialogo() {
   );
 }
 
+/* ---------------- Reconocer texto (OCR) ---------------- */
+export function OcrDialogo() {
+  const ed = useEditor();
+  const [cuales, setCuales] = useState<Pagina[] | null>(null), [av, setAv] = useState<Avance | null>(null), [error, setError] = useState('');
+  const control = useRef<AbortController>(null);
+  useEffect(() => { let vivo = true; paginasSinTexto(ed.doc.paginas).then(r => { if (vivo) setCuales(r); }); return () => { vivo = false; control.current?.abort(); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const n = cuales?.length ?? 0;
+  const empezar = async () => {
+    setError(''); const c = control.current = new AbortController();
+    try {
+      const { doc, palabras } = await reconocer(ed.terminarEdicion().doc, cuales!, setAv, c.signal);
+      if (!palabras) { setError('No se encontró texto legible en estas páginas.'); setAv(null); return; }
+      ed.despachar({ t: 'documento', doc }); ed.setDialogo(null);
+      ed.avisarDeshacer(`Texto reconocido en ${n} página${n > 1 ? 's' : ''}. Ya se puede buscar, copiar y corregir. Revísalo: puede haber letras confundidas.`);
+    } catch (e) { setAv(null); if (!(e instanceof Cancelado)) { console.warn(e); setError('No se pudo cargar el reconocimiento de texto. Revisa tu conexión y prueba otra vez.'); } }
+  };
+  const pct = av ? Math.round((av.hechas + av.parte) / av.total * 100) : 0;
+  return (
+    <Dialogo titulo="Reconocer texto" fijo pie={<><button className="btn" onClick={() => { control.current?.abort(); ed.setDialogo(null); }}>{n || !cuales ? 'Cancelar' : 'Cerrar'}</button>{(n > 0 || !cuales) && <button className="btn btn-primario" disabled={!n || !!av} onClick={empezar}><Icono n="ocr" />{av ? 'Reconociendo…' : 'Reconocer'}</button>}</>}>
+      <p>{!cuales ? 'Buscando páginas escaneadas…' : n ? `Hay ${n} página${n > 1 ? 's escaneadas o de foto' : ' escaneada o de foto'}. Se leerá el texto en español para que puedas buscarlo, copiarlo y corregirlo. La página se verá igual.` : 'Todas las páginas ya tienen texto: se puede buscar, copiar y editar.'}</p>
+      {av ? <div role="status"><progress className="avance" max={100} value={av.preparando ? undefined : pct} aria-label="Avance" /><p className="ayuda">{av.preparando ? 'Preparando el lector (solo tarda la primera vez)…' : `Página ${Math.min(av.hechas + 1, av.total)} de ${av.total}`}</p></div> : n > 0 && <p className="ayuda">Todo se hace en este equipo. Tarda unos segundos por página.</p>}
+      <ErrorTexto t={error} />
+    </Dialogo>
+  );
+}
+
+/* ---------------- Tablas a Excel ---------------- */
+export function ExcelDialogo() {
+  const ed = useEditor(), total = ed.doc.paginas.length;
+  const [texto, setTexto] = useState(''), [todas, setTodas] = useState(total === 1), [va, setVa] = useState(false), [error, setError] = useState('');
+  const elegidas = todas ? Array.from({ length: total }, (_, i) => i + 1) : leerRangos(texto || String(ed.paginaActual + 1), total)?.flat() ?? null;
+  const crear = async () => {
+    if (!elegidas || va) return; setVa(true); setError('');
+    try {
+      const { blob, filas } = await aExcel(ed.terminarEdicion().doc, [...new Set(elegidas)].map(n => n - 1));
+      if (!filas) setError('Estas páginas no tienen texto. Si son escaneadas, usa antes «Reconocer texto».');
+      else if (await guardarArchivo(blob, nombreCon(ed.doc.nombre, '.xlsx'))) { ed.setDialogo(null); ed.avisar(`Excel guardado con ${filas} filas. Compáralo con el PDF: alguna columna puede necesitar ajuste.`); }
+    } catch (e) { setError(mensaje(e, 'No se pudo crear el archivo de Excel.')); }
+    setVa(false);
+  };
+  return (
+    <Dialogo titulo="Pasar tablas a Excel" fijo pie={<><button className="btn" onClick={() => ed.setDialogo(null)}>Cancelar</button><button className="btn btn-primario" form="f-excel" disabled={!elegidas || va}><Icono n="tabla" />{va ? 'Creando…' : 'Crear Excel'}</button></>}>
+      <form id="f-excel" onSubmit={e => { e.preventDefault(); crear(); }}>
+        <p>Crea una hoja por página, con el texto repartido en filas y columnas.</p>
+        {total > 1 && <label className="check-fila"><input type="checkbox" checked={todas} onChange={e => setTodas(e.target.checked)} />Todas las páginas ({total})</label>}
+        {!todas && <label className="campo"><span>Páginas</span><input type="text" value={texto} placeholder={String(ed.paginaActual + 1)} autoFocus onChange={e => setTexto(e.target.value)} aria-invalid={!elegidas} /></label>}
+        <ErrorTexto t={!elegidas ? `Escribe números del 1 al ${total}, separados por comas o con guion.` : error} />
+      </form>
+    </Dialogo>
+  );
+}
+
 /* ---------------- Buscar y reemplazar ---------------- */
 async function lienzoDe(p: Pagina): Promise<HTMLCanvasElement | null> {
   if (p.origen.tipo !== 'pdf') return null;
@@ -147,7 +201,7 @@ export function ReemplazarDialogo() {
       const c = await lienzoDe(p);
       for (const b of bs) {
         await cargarFuente(b.estilo.fuente);
-        const { o, zonas } = objetoDeBloque(b, p.id, { ...b.estilo, color: colorDe(c, p.ancho, b.lineas[0] ?? b) }, b.texto.replace(re, () => por));
+        const { o, zonas } = objetoDeBloque(b, p.id, { ...b.estilo, color: colorDe(c, p.ancho, b.lineas[0] ?? b) }, b.texto.replace(re, () => por), b.oculto ? fondoDe(c, p.ancho, b) : undefined);
         nuevos.push(o); quitar.push(...zonas);
       }
       if (c) c.width = c.height = 0;
@@ -161,7 +215,7 @@ export function ReemplazarDialogo() {
         <label className="campo"><span>Buscar</span><input type="text" value={q} onChange={e => setQ(e.target.value)} autoFocus /></label>
         <label className="campo"><span>Reemplazar por</span><input type="text" value={por} onChange={e => setPor(e.target.value)} /></label>
         <label className="check-fila"><input type="checkbox" checked={exacto} onChange={e => setExacto(e.target.checked)} />Distinguir mayúsculas y minúsculas</label>
-        <p className="ayuda" role="status">{!q.trim() ? 'Cambia una palabra o frase en todo el documento. No funciona en páginas escaneadas.' : n === null ? 'Buscando…' : n ? `Aparece ${n} ${n === 1 ? 'vez' : 'veces'}.${por ? '' : ' Si dejas vacío el segundo cuadro, se borra.'}` : 'No aparece en el documento.'}</p>
+        <p className="ayuda" role="status">{!q.trim() ? 'Cambia una palabra o frase en todo el documento. En páginas escaneadas, usa antes «Reconocer texto».' : n === null ? 'Buscando…' : n ? `Aparece ${n} ${n === 1 ? 'vez' : 'veces'}.${por ? '' : ' Si dejas vacío el segundo cuadro, se borra.'}` : 'No aparece en el documento.'}</p>
       </form>
     </Dialogo>
   );

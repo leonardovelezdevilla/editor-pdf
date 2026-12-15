@@ -10,6 +10,7 @@ import { ErrorImagen, recurso, importarImagen } from '../core/recursos';
 import { estadoMotor, alCambiarMotor } from '../core/motor';
 import { SELLOS, cambiosSello, textoFecha, type FormatoFecha, type QueRelleno } from '../core/relleno';
 import { ENTERA, alinear, angulo360, conTam, recortada, seGira, type Alineacion } from '../core/geometria';
+import { ListaIndice, useIndice } from './Indice';
 import { usePorPagina } from './porPagina';
 import type { Corte, Herramienta, Obj, ObjTexto, Pagina, EstiloTexto, Quitar } from '../core/tipos';
 import { nombreFuente, altoTexto } from './texto';
@@ -128,7 +129,7 @@ export const Miniatura = memo(function Miniatura({ p, ancho = 96, objetos, zonas
       <div style={{ width: ancho, height: p.alto * esc, transform: p.giro ? `rotate(${p.giro}deg)` : undefined }}>
         {p.origen.tipo === 'imagen' ? <img src={recurso(p.origen.recurso)?.url} alt="" /> : <canvas ref={c} />}
         {conCambios && <div className="mini-capa">
-          {zonas.map(q => <div key={q.id} style={{ position: 'absolute', left: q.x * esc, top: q.y * esc, width: q.w * esc, height: q.h * esc, background: q.que === 'todo' ? '#000' : '#fff' }} />)}
+          {zonas.map(q => <div key={q.id} style={{ position: 'absolute', left: q.x * esc, top: q.y * esc, width: q.w * esc, height: q.h * esc, background: q.fondo ?? (q.que === 'todo' ? '#000' : '#fff') }} />)}
           {objetos.map(o => <ObjetoVista key={o.id} o={o} zoom={esc} sel={false} editando={false} alTerminar={nada} />)}
         </div>}
       </div>
@@ -139,18 +140,21 @@ export const Miniatura = memo(function Miniatura({ p, ancho = 96, objetos, zonas
 export function Miniaturas() {
   const ed = useEditor();
   const objsDe = usePorPagina(ed.doc.objetos), zonasDe = usePorPagina(ed.doc.quitar), ref = useRef<HTMLElement>(null);
+  const indice = useIndice(ed.doc.paginas), [verIndice, setVerIndice] = useState(false), enIndice = verIndice && indice.length > 0;
   const teclaMini = (e: React.KeyboardEvent, i: number) => {
     const a = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : -1; if (a < 0 || a >= ed.doc.paginas.length) return;
     e.preventDefault(); ed.irAPagina(a); ref.current!.querySelectorAll<HTMLElement>('.mini')[a].focus();
   };
   return (
     <aside ref={ref} className="miniaturas" aria-label="Páginas del documento">
-      <h2>Páginas <span>{ed.doc.paginas.length}</span></h2>
-      {ed.doc.paginas.map((p, i) => (
+      {indice.length ? <div className="segmentado mini-pestanas" role="tablist" aria-label="Qué mostrar" onKeyDown={flechas}>
+        <button role="tab" aria-selected={!enIndice} onClick={() => setVerIndice(false)}>Páginas</button><button role="tab" aria-selected={enIndice} onClick={() => setVerIndice(true)}>Índice</button></div>
+        : <h2>Páginas <span>{ed.doc.paginas.length}</span></h2>}
+      {enIndice ? <ListaIndice entradas={indice} /> : ed.doc.paginas.map((p, i) => (
         <button key={p.id} className="mini" tabIndex={i === Math.min(ed.paginaActual, ed.doc.paginas.length - 1) ? 0 : -1} onKeyDown={e => teclaMini(e, i)} aria-current={i === ed.paginaActual} aria-label={`Ir a la página ${i + 1}`} onClick={() => ed.irAPagina(i)}>
           <Miniatura p={p} objetos={objsDe(p.id)} zonas={zonasDe(p.id)} /><span>{i + 1}</span>
         </button>))}
-      <button className="btn btn-borde mini-agregar" onClick={() => ed.elegirArchivos(true)}><Icono n="mas" peque />Añadir PDF o imágenes</button>
+      {!enIndice && <button className="btn btn-borde mini-agregar" onClick={() => ed.elegirArchivos(true)}><Icono n="mas" peque />Añadir PDF o imágenes</button>}
     </aside>
   );
 }

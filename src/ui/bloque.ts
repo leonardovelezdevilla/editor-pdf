@@ -3,8 +3,9 @@ import { deMarco, type BloqueTexto } from '../core/pdf';
 import { nuevoId, type EstiloTexto, type ObjTexto, type Quitar } from '../core/tipos';
 import { altoTexto } from './texto';
 
-export function objetoDeBloque(b: BloqueTexto, pagina: string, estilo: EstiloTexto, texto = b.texto): { o: ObjTexto; zonas: Quitar[]; colocar: (x: ObjTexto) => Partial<ObjTexto> } {
-  const zonas: Quitar[] = b.lineas.map(l => b.angulo
+export function objetoDeBloque(b: BloqueTexto, pagina: string, estilo: EstiloTexto, texto = b.texto, fondo = '#ffffff'): { o: ObjTexto; zonas: Quitar[]; colocar: (x: ObjTexto) => Partial<ObjTexto> } {
+  const zonas: Quitar[] = b.lineas.map(l => b.oculto ? { id: nuevoId('q'), pagina, x: l.x - 1, y: l.y - l.h * 0.13, w: l.w + 2, h: l.h * 1.15 + 1, que: 'texto', girado: !!b.angulo, fondo }
+    : b.angulo
     ? { id: nuevoId('q'), pagina, ...l, que: 'texto', girado: true }
     : { id: nuevoId('q'), pagina, x: l.x - 0.5, y: l.y + l.h * 0.2, w: l.w + 1, h: l.h * 0.6, que: 'texto' });
   const o: ObjTexto = { id: nuevoId(), tipo: 'texto', pagina, x: b.x, y: b.y, w: b.marco.w * 1.04 + 2, h: b.marco.h, texto, estilo, deOriginal: true };

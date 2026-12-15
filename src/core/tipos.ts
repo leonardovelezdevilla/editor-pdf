@@ -40,7 +40,7 @@ export type TipoObj = Obj['tipo'];
 
 /* Zonas del contenido original que se eliminan de verdad al exportar (redacción con MuPDF). */
 /** girado: zona de una línea de texto que no es horizontal en la vista (se tapa tal cual). */
-export interface Quitar extends Rect { id: string; pagina: string; que: 'texto' | 'imagen' | 'todo'; negro?: boolean; girado?: boolean }
+export interface Quitar extends Rect { id: string; pagina: string; que: 'texto' | 'imagen' | 'todo'; negro?: boolean; girado?: boolean; /** color con que se cubre la imagen de un escaneo */ fondo?: string }
 
 export type OrigenPagina =
   | { tipo: 'pdf'; archivo: string; indice: number }

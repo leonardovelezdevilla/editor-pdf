@@ -2,6 +2,7 @@ node_modules
 dist
 *.log
 public/pdfjs
+public/ocr
 tests/salida
 dist-claude
 .impeccable/hook.cache.json

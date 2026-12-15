@@ -64,8 +64,8 @@ export async function paginaPdf(archivoId: string, indice: number): Promise<PDFP
 }
 
 /* Renderiza en un canvas a la escala indicada (en píxeles de dispositivo). Devuelve la tarea para poder cancelarla. */
-export function renderizar(pagina: PDFPageProxy, canvas: HTMLCanvasElement, escala: number, formularios = false) {
-  const v = pagina.getViewport({ scale: escala });
+export function renderizar(pagina: PDFPageProxy, canvas: HTMLCanvasElement, escala: number, formularios = false, rotation = pagina.rotate) {
+  const v = pagina.getViewport({ scale: escala, rotation });
   canvas.width = Math.floor(v.width); canvas.height = Math.floor(v.height);
   return pagina.render({ canvas, viewport: v, annotationMode: formularios ? pdfjs.AnnotationMode.ENABLE_FORMS : pdfjs.AnnotationMode.ENABLE });
 }
@@ -75,6 +75,8 @@ export interface BloqueTexto extends Rect {
   id: string; texto: string; estilo: EstiloTexto; lineas: Rect[];
   /** Texto girado respecto a la vista (p. ej. página con /Rotate): ángulo en grados y caja en el marco del propio texto. */
   angulo: number; marco: { u: number; v: number; w: number; h: number };
+  /** Texto invisible sobre un escaneo: al editarlo hay que cubrir también la imagen. */
+  oculto: boolean;
 }
 
 /* Fuente real de cada fragmento: pdf.js la deja en commonObjs al preparar la página. */
@@ -97,7 +99,12 @@ interface Linea extends Rect { texto: string; tam: number; fuente: string; famil
 export async function bloquesDeTexto(pagina: PDFPageProxy): Promise<BloqueTexto[]> {
   const v = pagina.getViewport({ scale: 1 });
   const contenido = await pagina.getTextContent();
-  try { await pagina.getOperatorList(); } catch { /* solo afecta a la detección de la fuente */ }
+  let oculto = false;
+  try {
+    const { fnArray, argsArray } = await pagina.getOperatorList(); let modo = 0, visibles = 0, invisibles = 0;
+    fnArray.forEach((f, i) => { if (f === pdfjs.OPS.setTextRenderingMode) modo = argsArray[i][0]; else if (f === pdfjs.OPS.showText) modo === 3 ? invisibles++ : visibles++; });
+    oculto = invisibles > 0 && invisibles > visibles * 4;
+  } catch { /* solo afecta a la detección de la fuente */ }
   const estilos = contenido.styles as Record<string, { fontFamily: string }>;
   const items = contenido.items.filter((i): i is TextItem => 'str' in i && i.str.trim().length > 0 || ('str' in i && (i as TextItem).str === ' '));
   // 1) items -> fragmentos en coordenadas de vista
@@ -146,7 +153,7 @@ export async function bloquesDeTexto(pagina: PDFPageProxy): Promise<BloqueTexto[
     // Une líneas: si la línea anterior termina en guion, sin espacio.
     let texto = '';
     b.lineas.forEach((l, i) => { texto += i === 0 ? l.texto : (texto.endsWith('-') ? l.texto : ' ' + l.texto); });
-    return { id: nuevoId('b'), ...caja, angulo: ang, marco: { u, v: vv, w: u2 - u, h: v2 - vv }, texto, lineas: b.lineas.map(l => aVista(l, ang)),
+    return { id: nuevoId('b'), oculto, ...caja, angulo: ang, marco: { u, v: vv, w: u2 - u, h: v2 - vv }, texto, lineas: b.lineas.map(l => aVista(l, ang)),
       estilo: { fuente: fuenteParecida(d), tam, color: '#000000', negrita: d.negrita, cursiva: d.cursiva, alinear: 'left' as const, original: nombreLegible(d.nombre) || undefined } };
   });
 }

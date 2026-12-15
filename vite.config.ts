@@ -22,6 +22,7 @@ function cierre(claude: boolean): Plugin {
       const pdfjs = join(salida, 'pdfjs'), recursos: Record<string, string> = {};
       for (const d of readdirSync(pdfjs)) for (const f of readdirSync(join(pdfjs, d))) recursos[`${d}/${f}`] = b64(join(pdfjs, d, f));
       writeFileSync(join(salida, 'recursos-pdf.json'), JSON.stringify(recursos));
+      const gz = join(salida, 'ocr/spa.traineddata.gz'); writeFileSync(join(salida, 'ocr.json'), JSON.stringify({ 'spa.traineddata.gz': b64(gz) })); rmSync(gz);
       rmSync(pdfjs, { recursive: true }); rmSync(join(salida, 'sw.js')); rmSync(join(salida, 'manifest.webmanifest'));
       const html = join(salida, 'index.html'); writeFileSync(html, readFileSync(html, 'utf8').replace(/\s*<link rel="manifest"[^>]*>/, ''));
     }

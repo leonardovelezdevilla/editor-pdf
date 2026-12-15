@@ -17,6 +17,7 @@ function paquete(nombre: string) {
 export async function traerRecurso(url: string): Promise<Uint8Array> {
   if (EN_CLAUDE) {
     const ruta = new URL(url, document.baseURI).pathname, enPdfjs = ruta.lastIndexOf('/pdfjs/');
+    if (ruta.includes('/ocr/')) return Uint8Array.from(atob((await paquete('ocr'))[ruta.split('/').pop()!]), c => c.charCodeAt(0));
     const p = await paquete(enPdfjs >= 0 ? 'recursos-pdf' : 'fuentes');
     const b64 = p[enPdfjs >= 0 ? ruta.slice(enPdfjs + 7) : ruta.split('/').pop()!];
     if (!b64) throw new Error('Recurso no disponible');

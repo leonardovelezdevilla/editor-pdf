@@ -1,7 +1,7 @@
 /* Diálogos: firma, contraseña, proteger, marca de agua, numerar, más herramientas y ayuda. */
 import { useEffect, useRef, useState } from 'react';
 import { Dialogo, ErrorTexto } from './Dialogo';
-import { AbrirDialogo, ComprimirDialogo, DividirDialogo, FijarDialogo, ReemplazarDialogo } from './DialogosCopia';
+import { AbrirDialogo, ComprimirDialogo, DividirDialogo, FijarDialogo, OcrDialogo, ExcelDialogo, ReemplazarDialogo } from './DialogosCopia';
 import { Numero, Rango, flechas } from './controles';
 import { useEditor } from './Editor';
 import { Icono } from './Icono';
@@ -213,6 +213,8 @@ function HerramientasDialogo() {
   };
   const items: [string, string, string, () => void][] = [
     ['reemplazar', 'Buscar y reemplazar', 'Cambia una palabra en todo el documento.', ir(() => ed.setDialogo({ tipo: 'reemplazar' }))],
+    ['ocr', 'Reconocer texto', 'Vuelve editable un escaneo o una foto.', ir(() => ed.setDialogo({ tipo: 'ocr' }))],
+    ['tabla', 'Pasar tablas a Excel', 'Copia los datos a una hoja de cálculo.', ir(() => ed.setDialogo({ tipo: 'excel' }))],
     ['tapar', 'Tapar con blanco', 'Cubre texto o manchas con un recuadro blanco.', ir(() => ed.setHerramienta('tapar'))],
     ['censurar', 'Borrar datos sensibles', 'Elimina para siempre lo que marques (queda en negro).', ir(() => ed.setHerramienta('censurar'))],
     ['gota', 'Marca de agua', 'Texto en diagonal en todas las páginas.', ir(() => ed.setDialogo({ tipo: 'marca' }))],
@@ -260,6 +262,8 @@ export function Dialogos() {
     case 'comprimir': return <ComprimirDialogo />;
     case 'fijar': return <FijarDialogo />;
     case 'reemplazar': return <ReemplazarDialogo />;
+    case 'excel': return <ExcelDialogo />;
+    case 'ocr': return <OcrDialogo />;
     case 'dividir': return <DividirDialogo />;
   }
 }

@@ -1,0 +1,32 @@
+// Reconocimiento de texto: escaneo hecho aquí mismo (imagen sin texto), derecho y de lado, y una foto suelta.
+import { createRequire } from 'node:module';
+import * as mupdf from 'mupdf';
+import { PDFDocument, degrees } from 'pdf-lib';
+import { readFileSync } from 'node:fs';
+const { chromium } = createRequire(import.meta.url)(process.env.PW || 'playwright');
+const URL = process.env.URL || 'http://localhost:4173/', OUT = 'tests/salida/';
+const ok = (c, m) => { console.log((c ? 'OK   ' : 'FALLA') + ' ' + m); if (!c) process.exitCode = 1; };
+const b = await chromium.launch(), ctx = await b.newContext({ viewport: { width: 1366, height: 768 }, acceptDownloads: true });
+const q = await b.newPage({ viewport: { width: 595, height: 842 }, deviceScaleFactor: 2.5 });
+await q.setContent(`<body style="margin:0;background:#f4efe2;font:15px Arial;color:#222"><div style="padding:60px"><h1 style="font-size:24px">Contrato de alquiler</h1><p>El señor Núñez pagará la pensión el día 15 de<br>cada mes en la oficina de Lima, según lo<br>acordado con la dueña del edificio.</p><p style="margin-top:60px">Firma del arrendatario: Óscar Peña Muñoz</p></div>`);
+const png = await q.screenshot(), x = await PDFDocument.create(), im = await x.embedPng(png);
+x.addPage([595, 842]).drawImage(im, { x: 0, y: 0, width: 595, height: 842 });
+const g = x.addPage([842, 595]); g.drawImage(im, { x: 842, y: 0, width: 595, height: 842, rotate: degrees(90) }); g.setRotation(degrees(90));
+const p = await ctx.newPage(), errores = [], fuera = []; p.on('pageerror', e => errores.push(e.message)); p.on('console', m => m.type() === 'error' && errores.push(m.text())); p.on('request', r => !r.url().startsWith(URL) && !/^(blob|data):/.test(r.url()) && fuera.push(r.url()));
+await p.addInitScript(() => { delete window.showSaveFilePicker; }); await p.goto(URL);
+const elegir = async (sel, f) => { const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click(sel)]); await fc.setFiles(f); };
+await elegir('text=Elegir PDF', { name: 'escaneo.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await x.save()) }); await p.waitForSelector('.pagina canvas'); await elegir('.mini-agregar', { name: 'foto.png', mimeType: 'image/png', buffer: png }); await p.waitForTimeout(900);
+const mas = async t => { await p.click('.herr:has-text("Más")'); await p.click(`dialog button:has-text("${t}")`); };
+await mas('Reconocer texto'); await p.waitForFunction(() => /Hay 3 páginas/.test(document.querySelector('dialog')?.innerText)); ok(true, 'encuentra las 3 páginas sin texto');
+const t0 = Date.now(); await p.click('dialog button:has-text("Reconocer")'); await p.waitForFunction(() => !document.querySelector('dialog[open]') || document.querySelector('.error-texto'), null, { timeout: 150000 }); ok(!(await p.locator('dialog').count()), `reconoce en ${Date.now() - t0} ms`);
+await p.waitForTimeout(800);
+const guardar = async n => { const [d] = await Promise.all([p.waitForEvent('download'), p.click('button:has-text("Guardar PDF")')]); await d.saveAs(OUT + n); return mupdf.Document.openDocument(readFileSync(OUT + n), 'application/pdf'); };
+const texto = (d, i) => d.loadPage(i).toStructuredText().asText().replace(/\s+/g, ' ').trim();
+let d = await guardar('ocr.pdf'); for (const i of [0, 1, 2]) ok(/El señor Núñez pagará la pensión el día 15 de cada mes en la oficina de Lima/.test(texto(d, i)), `página ${i + 1}: ${texto(d, i).slice(0, 90)}`);
+const cajaDe = i => { let r; d.loadPage(i).toStructuredText().walk({ beginLine(bb) { r ??= bb; } }); return r; }; for (const i of [0, 1, 2]) { const r = cajaDe(i); ok(Math.abs(r[0] - 60) < 8 && r[1] > 50 && r[3] < 125, `página ${i + 1}: el texto queda encima de sus letras (${r.map(Math.round)})`); }
+await p.fill('.buscar input', 'pension'); await p.keyboard.press('Enter'); await p.waitForTimeout(700); ok(await p.locator('.lienzo .resultado').count() > 0, 'se puede buscar'); await p.keyboard.press('Escape');
+await p.locator('.pagina-marco[data-indice="0"]').scrollIntoViewIfNeeded(); await p.click('.herr:has-text("Editar texto")'); await p.waitForSelector('.pagina-marco[data-indice="0"] .bloque'); const bl = p.locator('.pagina-marco[data-indice="0"] .bloque', { hasText: '' }); console.log('     bloques', await bl.evaluateAll(a => a.map(e => e.getAttribute('aria-label'))));
+await p.locator('.pagina-marco[data-indice="0"] .bloque[aria-label*="Firma"]').click(); await p.waitForSelector('.texto-editable'); const tam = +await p.locator('.props input[type=number]').first().inputValue(); ok(Math.abs(tam - 15) <= 0.7, `tamaño de letra reconocido: ${tam} (era 15)`); await p.keyboard.press('Control+a'); await p.keyboard.type('Firma de la propietaria'); await p.keyboard.press('Escape'); await p.waitForTimeout(900); await p.screenshot({ path: OUT + 'ocr-editado.png' });
+d = await guardar('ocr-editado.pdf'); ok(/propietaria/.test(texto(d, 0)) && !/Óscar/.test(texto(d, 0)), 'editar un escaneo cambia el texto'); d.loadPage(0).toPixmap(mupdf.Matrix.scale(1, 1), mupdf.ColorSpace.DeviceRGB, false, true);
+(await import('node:fs')).writeFileSync(OUT + 'ocr-pdf.png', d.loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceRGB, false, true).asPNG());
+ok(!fuera.length, 'sin peticiones a otros sitios ' + fuera.join(' ')); ok(!errores.length, 'sin errores ' + errores.join('|')); await b.close();

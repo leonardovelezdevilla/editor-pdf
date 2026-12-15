@@ -15,7 +15,7 @@ import { RELLENO_INICIAL, type Relleno } from '../core/relleno';
 
 /** dura: milisegundos en pantalla (0 = hasta que se cierre). */
 export interface Aviso { id: number; dura: number; texto: string; tipo?: 'ok' | 'error' | 'info'; accion?: { texto: string; fn: () => void } }
-export type Dialogo = null | { tipo: 'firma' } | { tipo: 'clave'; archivo: File; incorrecta: boolean; agregar: boolean; cola: File[] } | { tipo: 'proteger' } | { tipo: 'marca' } | { tipo: 'numerar' } | { tipo: 'ayuda' } | { tipo: 'herramientas' } | { tipo: 'abrir'; archivos: File[] } | { tipo: 'comprimir' } | { tipo: 'fijar' } | { tipo: 'reemplazar' } | { tipo: 'dividir' };
+export type Dialogo = null | { tipo: 'firma' } | { tipo: 'clave'; archivo: File; incorrecta: boolean; agregar: boolean; cola: File[] } | { tipo: 'proteger' } | { tipo: 'marca' } | { tipo: 'numerar' } | { tipo: 'ayuda' } | { tipo: 'herramientas' } | { tipo: 'abrir'; archivos: File[] } | { tipo: 'comprimir' } | { tipo: 'fijar' } | { tipo: 'reemplazar' } | { tipo: 'dividir' } | { tipo: 'ocr' } | { tipo: 'excel' };
 
 export interface Resultados { q: string; /** rects: una frase puede ocupar varias líneas. */
   lista: { pagina: string; rects: Rect[] }[]; i: number }

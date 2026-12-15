@@ -19,6 +19,7 @@ export type Accion =
   | { t: 'cancelar' } // vuelve al estado previo a una serie de cambios sin historial
   | { t: 'descartarVacio'; id: string }
   | { t: 'terminarSinCambios'; id: string } // se abrió un párrafo del PDF y no se tocó: todo queda como estaba
+  | { t: 'documento'; doc: Documento }
   | { t: 'confirmar' } // guarda en historial el estado previo a una serie de cambios sin historial
   | { t: 'deshacer' }
   | { t: 'rehacer' };
@@ -60,6 +61,7 @@ export function reductor(e: Estado, a: Accion): Estado {
       const objetos = d.objetos.map(o => { const m = destinos.get(o.id); return m && (Math.abs(m.x - o.x) > 0.01 || Math.abs(m.y - o.y) > 0.01) ? { ...o, x: m.x, y: m.y } : o; });
       return objetos.some((o, i) => o !== d.objetos[i]) ? conHistorial(e, { ...d, objetos }) : e;
     }
+    case 'documento': return conHistorial(e, a.doc);
     case 'confirmar': return e.base ? conHistorial(e, e.doc) : e;
     case 'borrar': {
       const ids = new Set(a.ids);

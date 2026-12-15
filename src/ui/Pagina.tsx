@@ -40,27 +40,33 @@ const quitaImagen = (im: Rect, z: Quitar) => z.que === 'imagen'
   ? Math.abs(im.x - z.x) < 1.5 && Math.abs(im.y - z.y) < 1.5 && Math.abs(im.w - z.w) < 2.5 && Math.abs(im.h - z.h) < 2.5
   : z.que === 'todo' && solapa(im, z) > 0.5 && z.w * z.h >= im.w * im.h * 0.5;
 /* Color del texto original: se mira la tinta en el render de la página (funciona aunque el motor avanzado no cargue). */
-export function colorDe(lienzo: HTMLCanvasElement | null, ancho: number, r: Rect): string {
-  if (!lienzo || !lienzo.width) return '#000000';
+export const colorDe = (lienzo: HTMLCanvasElement | null, ancho: number, r: Rect) => tintaYFondo(lienzo, ancho, r)[0];
+export const fondoDe = (lienzo: HTMLCanvasElement | null, ancho: number, r: Rect) => tintaYFondo(lienzo, ancho, r)[1];
+function tintaYFondo(lienzo: HTMLCanvasElement | null, ancho: number, r: Rect): [string, string] {
+  const nada: [string, string] = ['#000000', '#ffffff'];
+  if (!lienzo || !lienzo.width) return nada;
   const k = lienzo.width / ancho;
   const x = Math.max(0, Math.floor(r.x * k)), y = Math.max(0, Math.floor(r.y * k));
   const w = Math.min(lienzo.width - x, Math.ceil(r.w * k)), h = Math.min(lienzo.height - y, Math.ceil(r.h * k));
-  if (w < 1 || h < 1) return '#000000';
+  if (w < 1 || h < 1) return nada;
   let datos: Uint8ClampedArray;
-  try { datos = lienzo.getContext('2d', { willReadFrequently: true })!.getImageData(x, y, w, h).data; } catch { return '#000000'; }
+  try { datos = lienzo.getContext('2d', { willReadFrequently: true })!.getImageData(x, y, w, h).data; } catch { return nada; }
   // Fondo = color más frecuente; tinta = los píxeles más alejados del fondo.
   const cuenta = new Map<number, number>();
   for (let i = 0; i < datos.length; i += 16) { const c = ((datos[i] >> 4) << 8) | ((datos[i + 1] >> 4) << 4) | (datos[i + 2] >> 4); cuenta.set(c, (cuenta.get(c) ?? 0) + 1); }
   const fondo = [...cuenta.entries()].sort((a, b) => b[1] - a[1])[0][0];
   const fr = ((fondo >> 8) & 15) * 17, fg = ((fondo >> 4) & 15) * 17, fb = (fondo & 15) * 17;
+  const suma = [0, 0, 0, 0], hex = (m: number[]) => '#' + m.map(v => v.toString(16).padStart(2, '0')).join(''); // tono exacto del papel: promedio de los píxeles de fondo
+  for (let i = 0; i < datos.length; i += 4) if (Math.abs(datos[i] - fr) + Math.abs(datos[i + 1] - fg) + Math.abs(datos[i + 2] - fb) < 45) { suma[0]++; for (let j = 0; j < 3; j++) suma[j + 1] += datos[i + j]; }
+  const papel = suma[0] ? hex([1, 2, 3].map(j => Math.round(suma[j] / suma[0]))) : '#ffffff';
   const px: [number, number, number, number][] = [];
   for (let i = 0; i < datos.length; i += 4) { const d = Math.abs(datos[i] - fr) + Math.abs(datos[i + 1] - fg) + Math.abs(datos[i + 2] - fb); if (d > 60) px.push([d, datos[i], datos[i + 1], datos[i + 2]]); }
-  if (!px.length) return '#000000';
+  if (!px.length) return ['#000000', papel];
   px.sort((a, b) => b[0] - a[0]); const top = px.slice(0, Math.max(1, Math.ceil(px.length * 0.2)));
   const m = [1, 2, 3].map(j => Math.round(top.reduce((s, p) => s + p[j], 0) / top.length));
   const croma = Math.max(...m) - Math.min(...m), luz = (m[0] * 3 + m[1] * 6 + m[2]) / 10;
-  if (luz < 100 && croma < 60) return '#000000'; // negro con suavizado
-  return '#' + m.map(v => v.toString(16).padStart(2, '0')).join('');
+  if (luz < 100 && croma < 60) return ['#000000', papel]; // negro con suavizado
+  return [hex(m), papel];
 }
 
 const normal = (r: Rect): Rect => ({ x: Math.min(r.x, r.x + r.w), y: Math.min(r.y, r.y + r.h), w: Math.abs(r.w), h: Math.abs(r.h) });
@@ -99,7 +105,8 @@ function Fondo({ p, zoom, zonas, visible, conFormulario }: { p: Pagina; zoom: nu
     <>
       <canvas ref={canvas} className="fondo-canvas" />
       {previa && <img className="fondo-img" src={previa} alt="" draggable={false} />}
-      {!previa && zonas.map(z => { const r = zonaParaTapar(z); return <div key={z.id} className="zona-quitada" style={{ left: r.x * zoom, top: r.y * zoom, width: r.w * zoom, height: r.h * zoom, background: z.que === 'todo' ? '#000' : '#fff' }} />; })}
+      {zonas.map(z => z.fondo && <div key={`f${z.id}`} className="zona-quitada" style={{ left: z.x * zoom, top: z.y * zoom, width: z.w * zoom, height: z.h * zoom, background: z.fondo }} />)}
+      {!previa && zonas.filter(z => !z.fondo).map(z => { const r = zonaParaTapar(z); return <div key={z.id} className="zona-quitada" style={{ left: r.x * zoom, top: r.y * zoom, width: r.w * zoom, height: r.h * zoom, background: z.que === 'todo' ? '#000' : '#fff' }} />; })}
     </>
   );
 }
@@ -237,8 +244,9 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
   useEffect(() => {
     if (!modoEditar || !bloquesListos || bloques.length || !actual || p.origen.tipo === 'blanca' || avisadasSinTexto.has(p.id)) return;
     avisadasSinTexto.add(p.id);
-    ed.avisar('Esta página no tiene texto editable (parece una imagen o un escaneo). Puedes taparlo con «Tapar con blanco» en Más y escribir encima con «Añadir texto».', 'info');
-  }, [modoEditar, bloquesListos, bloques.length, actual]); // eslint-disable-line react-hooks/exhaustive-deps
+    ed.avisar('Esta página no tiene texto editable (parece una imagen o un escaneo). Se puede reconocer para buscarlo, copiarlo y corregirlo.', 'info', { texto: 'Reconocer texto', fn: () => ed.setDialogo({ tipo: 'ocr' }) });
+  }, [modoEditar, bloquesListos, bloques.length, actual]);
+  useEffect(() => { setBloques([]); setBloquesListos(false); }, [p.origen]); // tras reconocer el texto la página es otra // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (visible && modoEditar && motor === 'listo') imagenesDe(p).then(setImgs); }, [visible, modoEditar, motor, p]);
 
   const ancho = p.ancho * zoom, alto = p.alto * zoom;
@@ -275,7 +283,7 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
   }
 
   function convertirBloque(b: BloqueTexto) {
-    const { o, zonas: zonasB, colocar } = objetoDeBloque(b, p.id, estiloDeBloque(b));
+    const { o, zonas: zonasB, colocar } = objetoDeBloque(b, p.id, estiloDeBloque(b), b.texto, b.oculto ? fondoDe(lienzo(), p.ancho, b) : undefined);
     cargarFuente(o.estilo.fuente).then(() => despachar({ t: 'cambiar', id: o.id, cambios: colocar({ ...o }), ajuste: true }));
     despachar({ t: 'agregar', objs: [o], quitar: zonasB, provisional: true });
     ed.seleccionar([o.id]); ed.setEditando(o.id);

@@ -1,6 +1,6 @@
 /* Arma las páginas del resultado sobre el PDF original, para no perder su índice, enlaces ni formulario.
    Lo que se quita se borra de verdad: ni la página ni lo que solo ella usaba quedan dentro del archivo. */
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFObject, PDFPage, PDFRawStream, PDFRef, PDFStream, PDFString, decodePDFRawStream } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFObject, PDFPage, PDFRawStream, PDFRef, PDFStream, PDFString, decodePDFRawStream, popGraphicsState } from 'pdf-lib';
 
 const N = (s: string) => PDFName.of(s);
 const HEREDABLES = ['Resources', 'MediaBox', 'CropBox', 'Rotate'];
@@ -192,4 +192,11 @@ export function estadoAbierto(p: PDFPage): number {
     else if (op === 'ID') { const f = /\sEI(?=\s|$)/g; f.lastIndex = i; const m = f.exec(t); i = m ? m.index + 3 : t.length; }
   }
   return hondo || -sobra;
+}
+
+/** Deja el contenido de la página entre q … Q para que lo que se añada después no herede su estado. */
+export function aislar(pg: PDFPage) {
+  let abierto = 0; try { abierto = estadoAbierto(pg); } catch { /* contenido ilegible: se deja como está */ }
+  for (let k = 0; k <= Math.max(0, -abierto); k++) pg.translateContent(0, 0);
+  if (abierto > 0) pg.pushOperators(...Array.from({ length: abierto }, popGraphicsState));
 }

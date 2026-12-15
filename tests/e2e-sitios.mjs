@@ -42,8 +42,11 @@ async function recorrido(nombre, url, claude) {
     await marco().evaluate(() => { window.__negar = true; }); await m.locator('.herr:has-text("Añadir texto")').click(); await m.locator('.pagina').first().click({ position: { x: 120, y: 620 } }); await p.keyboard.type('Otro'); await p.keyboard.press('Escape');
     await m.locator('button:has-text("Guardar PDF")').first().click(); await p.waitForTimeout(1500); ok(await m.locator('text=Cambios sin guardar').count() === 1, `${nombre}: si se rechaza la descarga, los cambios siguen pendientes`);
   }
+  // Reconocer texto de una foto, con las reglas de seguridad del sitio
+  const [fj] = await Promise.all([p.waitForEvent('filechooser'), m.locator('.mini-agregar').click()]); const t = await b.newPage({ viewport: { width: 600, height: 300 } }); await t.setContent('<body style="background:#fff;font:28px Arial;padding:40px">Año nuevo en la montaña'); await fj.setFiles({ name: 'foto.png', mimeType: 'image/png', buffer: await t.screenshot() }); await t.close(); await p.waitForTimeout(900);
+  await m.locator('.herr:has-text("Más")').click(); await m.locator('dialog button:has-text("Reconocer texto")').click(); await m.locator('dialog button.btn-primario:not(:disabled)').click(); ok(await m.locator('.aviso:has-text("Texto reconocido")').waitFor({ timeout: 60000 }).then(() => true, () => false), `${nombre}: reconoce texto`);
   // PDF con fuentes estándar y letras de otra fuente: usa los recursos de pdf.js
-  await abrir({ a: 'fuentes' }); await m.locator('.pagina canvas').first().waitFor(); await p.waitForTimeout(1500); await p.screenshot({ path: `tests/salida/sitio-${nombre}.png` });
+  await abrir({ a: 'fuentes' }); await m.locator('dialog button:has-text("Abrir sin guardar")').click(); await m.locator('.pagina canvas').first().waitFor(); await p.waitForTimeout(1500); await p.screenshot({ path: `tests/salida/sitio-${nombre}.png` });
   ok(errores.length === 0, `${nombre}: sin errores en la consola${errores.length ? ': ' + [...new Set(errores)].slice(0, 5).join(' | ') : ''}`); await ctx.close();
 }
 for (const s of [['velezdevilla', 'http://localhost:4199/pdf/', false], ['claude', 'http://localhost:4199/marco', true]]) await recorrido(...s).catch(e => ok(false, `${s[0]}: ${String(e).slice(0, 300)}`));

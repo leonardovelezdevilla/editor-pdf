@@ -1,14 +1,15 @@
 /* Cabecera, riel de herramientas, miniaturas, propiedades y lienzo (distribución elegida: opción A). */
 import { memo, useEffect, useRef, useState } from 'react';
-import { useEditor } from './Editor';
+import { destino, useEditor } from './Editor';
 import { Icono } from './Icono';
 import { PaginaVista, ObjetoVista } from './Pagina';
 import { paginaPdf, renderizar } from '../core/pdf';
 import { recurso, importarImagen } from '../core/recursos';
 import { estadoMotor, alCambiarMotor } from '../core/motor';
 import { SELLOS, cambiosSello, textoFecha, type FormatoFecha, type QueRelleno } from '../core/relleno';
+import { ENTERA, alinear, angulo360, conTam, recortada, seGira, type Alineacion } from '../core/geometria';
 import { usePorPagina } from './porPagina';
-import type { Herramienta, Obj, ObjTexto, Pagina, EstiloTexto, Quitar } from '../core/tipos';
+import type { Corte, Herramienta, Obj, ObjTexto, Pagina, EstiloTexto, Quitar } from '../core/tipos';
 import { nombreFuente, altoTexto } from './texto';
 import { FUENTES, GRUPOS as GRUPOS_FUENTE, defFuente, familiaCss, cargarFuente } from '../core/fuentes';
 
@@ -212,7 +213,7 @@ function SelectorFuente({ valor, poner }: { valor: string; poner: (f: string) =>
 
 /* ---------------- Propiedades ---------------- */
 const AYUDA: Partial<Record<Herramienta, string>> = {
-  seleccionar: 'Haz clic en un elemento añadido para moverlo o cambiar su tamaño. Doble clic en un texto para escribir.',
+  seleccionar: 'Haz clic en un elemento añadido para moverlo, girarlo o cambiar su tamaño. Doble clic en un texto para escribir. Arrastra desde un hueco para elegir varios.',
   editar: 'Haz clic en cualquier texto del PDF para cambiarlo o borrarlo. Haz clic en una imagen del PDF para moverla, achicarla, reemplazarla o eliminarla.',
   texto: 'Haz clic en la página donde quieras escribir.',
   resaltar: 'Arrastra sobre el texto que quieres marcar.', subrayar: 'Arrastra sobre el texto que quieres subrayar.', tachar: 'Arrastra sobre el texto que quieres tachar.',
@@ -234,25 +235,28 @@ export function Propiedades() {
   const cambiar = (o: Obj, c: Partial<Obj>) => ed.despachar({ t: 'cambiar', id: o.id, cambios: c });
   let cont: React.ReactNode;
 
-  if (sel.length > 1) cont = <><h2>{sel.length} elementos seleccionados</h2><Acciones /></>;
+  if (sel.length > 1) cont = <><h2>{sel.length} elementos seleccionados</h2><p className="ayuda">Arrastra cualquiera para moverlos juntos.</p><Acciones /></>;
   else if (sel.length === 1) {
     const o = sel[0];
     switch (o.tipo) {
       case 'texto': cont = <>
         <h2>Texto</h2>
         {o.deOriginal && <p className="ayuda">Texto del documento. Al guardar, el original se borra y queda este en su lugar.</p>}
-        <EstiloTextoControles e={o.estilo} poner={c => { const estilo = { ...o.estilo, ...c }; cambiar(o, { estilo, h: altoTexto({ ...(o as ObjTexto), estilo }) } as any);
-          if (c.fuente) cargarFuente(c.fuente).then(() => ed.despachar({ t: 'cambiar', id: o.id, cambios: { h: altoTexto({ ...(o as ObjTexto), estilo }) }, sinHistorial: true })); }}
+        <EstiloTextoControles e={o.estilo} poner={c => { const estilo = { ...o.estilo, ...c }; cambiar(o, { estilo, ...conTam(o, o.w, altoTexto({ ...(o as ObjTexto), estilo })) } as any);
+          if (c.fuente) cargarFuente(c.fuente).then(() => ed.despachar({ t: 'cambiar', id: o.id, cambios: conTam(o, o.w, altoTexto({ ...(o as ObjTexto), estilo })), sinHistorial: true })); }}
           extra={<button className={`btn btn-borde${ed.cuentagotas === o.id ? ' activo' : ''}`} aria-pressed={ed.cuentagotas === o.id} onClick={() => ed.setCuentagotas(ed.cuentagotas === o.id ? null : o.id)}><Icono n="cuentagotas" />{ed.cuentagotas === o.id ? 'Haz clic en un texto… (Esc cancela)' : 'Copiar estilo de otro texto'}</button>} />
-        {o.angulo ? <label className="campo"><span>Opacidad</span><input type="range" min={0.05} max={1} step={0.05} value={o.opacidad ?? 1} onChange={e => cambiar(o, { opacidad: +e.target.value } as any)} /></label> : null}
+        {o.opacidad !== undefined ? <label className="campo"><span>Opacidad</span><input type="range" min={0.05} max={1} step={0.05} value={o.opacidad ?? 1} onChange={e => cambiar(o, { opacidad: +e.target.value } as any)} /></label> : null}
         <button className="btn btn-borde" onClick={() => ed.setEditando(o.id)}><Icono n="editar" />Escribir</button>
         <Acciones /></>; break;
-      case 'imagen': cont = <>
+      case 'imagen': if (ed.recorte?.id === o.id) { cont = <PanelRecorte id={o.id} c={ed.recorte.c} />; break; }
+        cont = <>
         <h2>Imagen</h2>
         <p className="ayuda">Arrástrala para moverla. Usa las esquinas para agrandarla o achicarla sin deformarla (con Mayús, libremente).</p>
         <Tamano o={o} cambiar={cambiar} />
+        <button className="btn btn-borde" onClick={() => ed.empezarRecorte(o.id)}><Icono n="recortar" />Recortar</button>
+        {o.corte && <button className="btn btn-borde" onClick={() => cambiar(o, recortada(o, ENTERA))}><Icono n="deshacer" />Quitar recorte</button>}
         <button className="btn btn-borde" onClick={() => reemplazar(ed, o)}><Icono n="reemplazar" />Reemplazar imagen</button>
-        <button className="btn btn-borde" onClick={() => { const r = recurso(o.recurso); if (r?.ancho && r.alto) cambiar(o, { h: o.w * r.alto / r.ancho }); }}><Icono n="ajustar" />Proporción original</button>
+        <button className="btn btn-borde" onClick={() => { const r = recurso(o.recurso); const k = o.corte ?? ENTERA; if (r?.ancho && r.alto) cambiar(o, conTam(o, o.w, o.w * (r.alto * k.h) / (r.ancho * k.w))); }}><Icono n="ajustar" />Proporción original</button>
         <Acciones /></>; break;
       case 'forma': cont = <>
         <h2>{NOMBRE_H[o.forma]}</h2>
@@ -305,13 +309,60 @@ export function Propiedades() {
 
 function Acciones() {
   const ed = useEditor();
+  const sel = ed.doc.objetos.filter(o => ed.seleccion.includes(o.id)), uno = sel.length === 1 ? sel[0] : null;
   return <div className="acciones">
+    {uno && seGira(uno) && <Giro o={uno} />}
+    {!(uno && (uno.tipo === 'marca' || uno.tipo === 'nota')) && <Alinear objs={sel} />}
     <button className="btn btn-borde" onClick={ed.duplicarSeleccion}><Icono n="copiar" />Duplicar</button>
     <div className="acciones-orden">
       <button className="btn btn-borde" title="Traer al frente" onClick={() => ed.despachar({ t: 'orden', ids: ed.seleccion, a: 'frente' })}><Icono n="frente" />Al frente</button>
       <button className="btn btn-borde" title="Enviar al fondo" onClick={() => ed.despachar({ t: 'orden', ids: ed.seleccion, a: 'fondo' })}><Icono n="fondo" />Al fondo</button>
     </div>
     <button className="btn btn-borde peligro" onClick={ed.borrarSeleccion}><Icono n="borrar" />Eliminar</button>
+  </div>;
+}
+/* Recorte con números: lo mismo que arrastrar las asas, también con teclado. */
+function PanelRecorte({ id, c }: { id: string; c: Corte }) {
+  const ed = useEditor(), MIN = 0.02, der = 1 - c.x - c.w, aba = 1 - c.y - c.h;
+  const lado = (nombre: string, v: number, poner: (v: number) => Corte) =>
+    <label className="campo crece"><span>{nombre} (%)</span><input type="number" min={0} max={98} value={Math.round(v * 100)}
+      onChange={e => ed.setRecorte({ id, c: poner(Math.min(98, Math.max(0, +e.target.value)) / 100) })}
+      onKeyDown={e => { if (e.key === 'Enter') ed.aplicarRecorte(); if (e.key === 'Escape') ed.setRecorte(null); }} /></label>;
+  return <><h2>Recortar imagen</h2>
+    <p className="ayuda">Arrastra las asas hasta dejar solo lo que quieres ver. Al guardar, lo recortado no queda dentro del PDF.</p>
+    <div className="fila">
+      {lado('Izquierda', c.x, v => { const x = Math.min(v, 1 - der - MIN); return { ...c, x, w: 1 - der - x }; })}
+      {lado('Derecha', der, v => ({ ...c, w: Math.max(MIN, 1 - v - c.x) }))}
+    </div>
+    <div className="fila">
+      {lado('Arriba', c.y, v => { const y = Math.min(v, 1 - aba - MIN); return { ...c, y, h: 1 - aba - y }; })}
+      {lado('Abajo', aba, v => ({ ...c, h: Math.max(MIN, 1 - v - c.y) }))}
+    </div>
+    <button className="btn btn-primario" onClick={ed.aplicarRecorte}><Icono n="check" />Listo</button>
+    <button className="btn btn-borde" onClick={() => ed.setRecorte({ id, c: ENTERA })}><Icono n="ajustar" />Imagen completa</button>
+    <button className="btn btn-borde" onClick={() => ed.setRecorte(null)}><Icono n="cerrar" />Cancelar</button></>;
+}
+function Giro({ o }: { o: Obj }) {
+  const ed = useEditor(), a = o.angulo ?? 0;
+  const poner = (n: number) => ed.despachar({ t: 'cambiar', id: o.id, cambios: { angulo: angulo360(n) } });
+  return <div className="campo"><span id="et-giro">Giro (grados)</span><div className="fila-giro">
+    <button className="btn btn-borde btn-icono" title="Girar 90° a la izquierda" aria-label="Girar 90 grados a la izquierda" onClick={() => poner(a - 90)}><Icono n="girarIzq" /></button>
+    <button className="btn btn-borde btn-icono" title="Girar 90° a la derecha" aria-label="Girar 90 grados a la derecha" onClick={() => poner(a + 90)}><Icono n="girar" /></button>
+    <input type="number" step={1} aria-labelledby="et-giro" value={angulo360(a)} onChange={e => e.target.value !== '' && poner(+e.target.value)} />
+  </div></div>;
+}
+const ALINEAR: [Alineacion, string, string][] = [['izquierda', 'alIzq', 'a la izquierda'], ['centro', 'alCentro', 'al centro'], ['derecha', 'alDer', 'a la derecha'], ['arriba', 'alArriba', 'arriba'], ['medio', 'alMedio', 'a media altura'], ['abajo', 'alAbajo', 'abajo']];
+/* Uno solo se alinea con la página; varios, entre sí. */
+function Alinear({ objs }: { objs: Obj[] }) {
+  const ed = useEditor(), p = ed.doc.paginas.find(x => x.id === objs[0]?.pagina);
+  if (!p) return null;
+  const varios = objs.length > 1, titulo = varios ? 'Alinear entre sí' : 'Alinear en la página';
+  const hacer = (a: Alineacion) => ed.despachar({ t: 'mover', a: alinear(objs, a, p.giro, varios ? undefined : { x: 0, y: 0, w: p.ancho, h: p.alto }) });
+  return <div className="campo"><span>{titulo}</span>
+    <div className="alinear" role="group" aria-label={titulo}>{ALINEAR.map(([a, n, t]) => <button key={a} title={`Alinear ${t}`} aria-label={`Alinear ${t}`} onClick={() => hacer(a)}><Icono n={n} /></button>)}</div>
+    {objs.length > 2 && <><span>Repartir con huecos iguales</span><div className="acciones-orden">
+      <button className="btn btn-borde" aria-label="Repartir a lo ancho" onClick={() => hacer('repartirH')}><Icono n="repartirH" />A lo ancho</button>
+      <button className="btn btn-borde" aria-label="Repartir a lo alto" onClick={() => hacer('repartirV')}><Icono n="repartirV" />A lo alto</button></div></>}
   </div>;
 }
 const MARCAS_RELLENO: [QueRelleno, string, string][] = [['check', 'check', 'Visto'], ['cruz', 'cerrar', 'Equis'], ['punto', 'punto', 'Punto'], ['fecha', 'calendario', 'Fecha'], ['sello', 'sello', 'Sello']];
@@ -342,13 +393,13 @@ function Grosor({ valor, poner }: { valor: number; poner: (g: number) => void })
 }
 function Tamano({ o, cambiar }: { o: Obj; cambiar: (o: Obj, c: Partial<Obj>) => void }) {
   return <div className="fila">
-    <label className="campo crece"><span>Ancho (pt)</span><input type="number" min={4} value={Math.round(o.w)} onChange={e => +e.target.value > 3 && cambiar(o, { w: +e.target.value, h: o.h * (+e.target.value / o.w) })} /></label>
-    <label className="campo crece"><span>Alto (pt)</span><input type="number" min={4} value={Math.round(o.h)} onChange={e => +e.target.value > 3 && cambiar(o, { h: +e.target.value, w: o.w * (+e.target.value / o.h) })} /></label>
+    <label className="campo crece"><span>Ancho (pt)</span><input type="number" min={4} value={Math.round(o.w)} onChange={e => +e.target.value > 3 && cambiar(o, conTam(o, +e.target.value, o.h * (+e.target.value / o.w)))} /></label>
+    <label className="campo crece"><span>Alto (pt)</span><input type="number" min={4} value={Math.round(o.h)} onChange={e => +e.target.value > 3 && cambiar(o, conTam(o, o.w * (+e.target.value / o.h), +e.target.value))} /></label>
   </div>;
 }
 function reemplazar(ed: ReturnType<typeof useEditor>, o: Obj) {
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
-  inp.onchange = async () => { const f = inp.files?.[0]; if (!f) return; const { id, ancho, alto } = await importarImagen(f); ed.despachar({ t: 'cambiar', id: o.id, cambios: { recurso: id, h: o.w * alto / ancho } as any }); };
+  inp.onchange = async () => { const f = inp.files?.[0]; if (!f) return; const { id, ancho, alto } = await importarImagen(f); ed.despachar({ t: 'cambiar', id: o.id, cambios: { recurso: id, corte: undefined, ...conTam(o, o.w, o.w * alto / ancho) } as any }); };
   inp.click();
 }
 
@@ -366,8 +417,10 @@ export function Lienzo() {
     el.addEventListener('wheel', rueda, { passive: false }); return () => el.removeEventListener('wheel', rueda);
   }, [ed.setZoom]);
   const alDesplazar = () => {
-    const top = ref.current!.getBoundingClientRect().top + 120; let n = 0;
-    ref.current!.querySelectorAll('.pagina-marco').forEach((m, i) => { if (m.getBoundingClientRect().top < top) n = i; });
+    if (destino.n !== null) return;
+    const l = ref.current!, top = l.getBoundingClientRect().top + 120; let n = 0;
+    if (l.scrollTop > 0 && l.scrollTop + l.clientHeight >= l.scrollHeight - 2) n = ed.doc.paginas.length - 1; // al final del todo, la última
+    else l.querySelectorAll('.pagina-marco').forEach((m, i) => { if (m.getBoundingClientRect().top < top) n = i; });
     if (n !== ed.paginaActual) ed.setPaginaActual(n);
   };
   const soltar = (e: React.DragEvent) => {
@@ -376,13 +429,34 @@ export function Lienzo() {
     if (!ed.doc.paginas.length || fs.some(f => /pdf$/i.test(f.type || f.name))) { ed.abrirArchivos(fs, ed.doc.paginas.length > 0); return; }
     fs.filter(f => f.type.startsWith('image/')).forEach(f => ed.insertarImagen(f));
   };
+  const aMano = () => { destino.n = null; };
   return (
-    <main className={`lienzo${encima ? ' encima' : ''}`} ref={ref} aria-label="Documento" onScroll={alDesplazar}
+    <div className="zona-lienzo">
+    <main onWheel={aMano} onPointerDown={aMano} onKeyDown={aMano} className={`lienzo${encima ? ' encima' : ''}`} ref={ref} aria-label="Documento" onScroll={alDesplazar}
       onDragOver={e => { e.preventDefault(); setEncima(true); }} onDragLeave={e => { if (e.currentTarget === e.target) setEncima(false); }} onDrop={soltar}>
       {ed.doc.paginas.length ? ed.doc.paginas.map((p, i) => <PaginaVista key={p.id} p={p} indice={i} zoom={ed.zoom} herramienta={ed.herramienta}
         objetos={objsDe(p.id)} zonas={zonasDe(p.id)} elegidos={elegidosDe(p.id)} editando={editandoEn(p.id)} cuentagotas={ed.cuentagotas} actual={i === ed.paginaActual}
-        busqueda={ed.busqueda} formulario={doc.formulario} conSello={!!ed.sello} />) : <Inicio />}
+        busqueda={ed.busqueda} formulario={doc.formulario} conSello={!!ed.sello}
+        unico={ed.seleccion.length === 1} recorte={ed.recorte && objsDe(p.id).some(o => o.id === ed.recorte!.id) ? ed.recorte : null} />) : <Inicio />}
     </main>
+    {doc.paginas.length > 1 && <NavPagina />}
+    </div>
+  );
+}
+
+/* «Página X de Y»: escribir un número lleva a esa página. */
+function NavPagina() {
+  const ed = useEditor(), total = ed.doc.paginas.length, n = Math.min(ed.paginaActual, total - 1);
+  const [texto, setTexto] = useState<string | null>(null);
+  const ir = () => { const v = parseInt(texto ?? '', 10); if (!isNaN(v)) ed.irAPagina(Math.min(total, Math.max(1, v)) - 1); setTexto(null); };
+  return (
+    <nav className="nav-pagina" aria-label="Ir a otra página">
+      <button className="btn btn-icono" disabled={n === 0} onClick={() => ed.irAPagina(n - 1)} title="Página anterior (Re Pág)" aria-label="Página anterior"><Icono n="arriba" /></button>
+      <label>Página <input type="text" inputMode="numeric" aria-label={`Página actual, de ${total}`} value={texto ?? n + 1} style={{ width: `${String(total).length + 3}ch` }}
+        onFocus={e => e.target.select()} onChange={e => setTexto(e.target.value.replace(/\D/g, ''))} onBlur={() => setTexto(null)}
+        onKeyDown={e => { if (e.key === 'Enter') { ir(); e.currentTarget.blur(); } else if (e.key === 'Escape') e.currentTarget.blur(); }} /> de {total}</label>
+      <button className="btn btn-icono" disabled={n === total - 1} onClick={() => ed.irAPagina(n + 1)} title="Página siguiente (Av Pág)" aria-label="Página siguiente"><Icono n="abajo" /></button>
+    </nav>
   );
 }
 

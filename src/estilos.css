@@ -86,7 +86,7 @@ h1, h2, h3 { text-wrap: balance; }
 .mini { border: 2px solid transparent; border-radius: 6px; padding: 4px; background: none; cursor: pointer; display: grid; gap: 4px; justify-items: center; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .mini:hover { background: var(--surface-3); }
 .mini[aria-current="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-.mini-hoja { background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2); overflow: hidden; display: grid; place-items: center; }
+.mini-hoja { background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2); overflow: hidden; display: grid; grid-template: 100% / 100%; place-items: center; }
 .mini-hoja > div { flex: none; position: relative; }
 .mini-capa { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .mini-capa .obj { cursor: default; }
@@ -95,10 +95,13 @@ h1, h2, h3 { text-wrap: balance; }
 
 /* Lienzo y páginas */
 .lienzo { overflow: auto; padding: 28px 24px 120px; display: flex; flex-direction: column; align-items: center; gap: 24px; min-height: 0; position: relative; }
+.zona-lienzo { position: relative; display: grid; min-width: 0; min-height: 0; }
+.nav-pagina { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-pop); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.nav-pagina input { min-height: 30px; padding: 2px 4px; text-align: center; margin: 0 2px; }
 .lienzo.encima { outline: 3px dashed var(--accent); outline-offset: -10px; background: var(--accent-soft); }
 .lienzo::-webkit-scrollbar { width: 12px; height: 12px; }
 .lienzo::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 8px; border: 3px solid var(--bg); }
-.pagina-marco { flex: none; display: grid; place-items: center; }
+.pagina-marco { flex: none; display: grid; grid-template: 100% / 100%; place-items: center; } /* 100 %: una página girada es más alta que su hueco y debe quedar centrada en él */
 .pagina { position: relative; background: #fff; box-shadow: var(--shadow-page); flex: none; user-select: none; }
 .fondo-canvas, .fondo-img, .fondo-blanco { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .fondo-blanco { background: #fff; }
@@ -140,6 +143,21 @@ h1, h2, h3 { text-wrap: balance; }
 .asa-nw { left: -8px; top: -8px; cursor: nwse-resize; } .asa-ne { right: -8px; top: -8px; cursor: nesw-resize; }
 .asa-sw { left: -8px; bottom: -8px; cursor: nesw-resize; } .asa-se { right: -8px; bottom: -8px; cursor: nwse-resize; }
 .asa[data-asa="ini"], .asa[data-asa="fin"] { border-radius: 50%; cursor: move; }
+.asa-giro { position: absolute; left: 50%; top: -34px; width: 16px; height: 16px; margin-left: -8px; background: var(--sel); border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px var(--sel); cursor: grab; z-index: 2; }
+.asa-giro::before { content: ''; position: absolute; inset: -8px; border-radius: 50%; } /* más fácil de acertar */
+.asa-giro::after { content: ''; position: absolute; left: 5px; top: 14px; width: 2px; height: 16px; background: var(--sel); pointer-events: none; }
+.asa-giro:active { cursor: grabbing; }
+.recortada { position: relative; width: 100%; height: 100%; overflow: hidden; }
+.obj .recortada img { max-width: none; }
+.recorte { position: absolute; z-index: 3; cursor: move; }
+.recorte-entera { position: absolute; }
+.recorte-foto { position: absolute; inset: 0; overflow: hidden; }
+.recorte-foto img { width: 100%; height: 100%; display: block; pointer-events: none; }
+.recorte-sombra { position: absolute; box-shadow: 0 0 0 9999px rgba(15, 18, 24, .6); }
+.recorte-caja { position: absolute; outline: 2px solid #fff; box-shadow: 0 0 0 3px var(--sel); }
+.asa-corte { position: absolute; width: 14px; height: 14px; margin: -7px; background: #fff; border: 2px solid var(--sel); border-radius: 3px; }
+.corte-nw { left: 0; top: 0; cursor: nwse-resize; } .corte-n { left: 50%; top: 0; cursor: ns-resize; } .corte-ne { left: 100%; top: 0; cursor: nesw-resize; } .corte-e { left: 100%; top: 50%; cursor: ew-resize; }
+.corte-se { left: 100%; top: 100%; cursor: nwse-resize; } .corte-s { left: 50%; top: 100%; cursor: ns-resize; } .corte-sw { left: 0; top: 100%; cursor: nesw-resize; } .corte-w { left: 0; top: 50%; cursor: ew-resize; }
 .previa { position: absolute; pointer-events: none; }
 .fantasma { position: absolute; pointer-events: none; opacity: .6; outline: 1px dashed var(--sel); }
 .pagina.h-firma .capa, .pagina.h-marcar .capa { cursor: crosshair; }
@@ -197,6 +215,13 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 .segmentado button + button { border-left: 1px solid var(--line); }
 .segmentado button[aria-checked="true"], .segmentado button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .acciones { display: grid; gap: 6px; }
+.fila-giro { display: flex; gap: 6px; }
+.fila-giro input { flex: 1; min-width: 0; }
+.alinear { display: grid; grid-template-columns: repeat(6, 1fr); border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
+.alinear button { display: grid; place-items: center; min-height: 36px; padding: 0; border: 0; background: var(--surface); cursor: pointer; }
+.alinear button + button { border-left: 1px solid var(--line); }
+.alinear button:hover { background: var(--surface-3); }
+.alinear button:focus-visible { outline-offset: -2px; }
 .acciones-orden { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .opciones-relleno { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .opciones-relleno button { display: grid; justify-items: center; gap: 4px; min-height: 56px; padding: 8px 4px; font-size: 12.5px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-sm); cursor: pointer; }
@@ -212,7 +237,7 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--surface-3); outline: none; }
 .menu button:disabled { opacity: .45; cursor: default; }
 .menu .peligro { color: var(--danger); }
-.props > .btn, .acciones .btn { justify-content: flex-start; }
+.props > .btn, .acciones .btn:not(.btn-icono) { justify-content: flex-start; }
 .estado-motor { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--text-2); margin: 0; }
 .estado-motor.error { color: var(--danger); }
 .atajos { margin-top: auto; border-top: 1px solid var(--line); padding-top: 12px; font-size: 12px; color: var(--text-2); display: grid; gap: 4px; }

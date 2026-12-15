@@ -59,6 +59,16 @@ export async function importarImagen(archivo: Blob): Promise<{ id: string; ancho
   return { id, ancho, alto };
 }
 
+/* Recorta de verdad los píxeles (para exportar): lo que queda fuera no viaja dentro del PDF. */
+export async function recortarImagen(r: Recurso, c: { x: number; y: number; w: number; h: number }): Promise<{ bytes: Uint8Array; mime: string }> {
+  const bmp = await createImageBitmap(new Blob([r.bytes as BlobPart], { type: r.mime }));
+  const x = Math.round(c.x * bmp.width), y = Math.round(c.y * bmp.height);
+  const w = Math.max(1, Math.round((c.x + c.w) * bmp.width) - x), h = Math.max(1, Math.round((c.y + c.h) * bmp.height) - y);
+  const l = new OffscreenCanvas(w, h); l.getContext('2d')!.drawImage(bmp, -x, -y); bmp.close();
+  const b = await l.convertToBlob({ type: r.mime, quality: 0.95 });
+  return { bytes: new Uint8Array(await b.arrayBuffer()), mime: b.type };
+}
+
 export async function canvasARecurso(c: HTMLCanvasElement): Promise<string> {
   const b: Blob = await new Promise(r => c.toBlob(x => r(x!), 'image/png'));
   return guardarRecurso(new Uint8Array(await b.arrayBuffer()), 'image/png');

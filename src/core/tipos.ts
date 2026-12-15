@@ -18,10 +18,13 @@ export interface EstiloTexto {
   original?: string;
 }
 
-interface ObjBase extends Rect { id: string; pagina: string }
+/** angulo: giro en grados (sentido horario) alrededor del centro de la caja. */
+interface ObjBase extends Rect { id: string; pagina: string; angulo?: number }
+/** Parte visible de una imagen recortada, en fracciones (0 a 1) de la imagen completa. */
+export type Corte = Rect;
 
-export interface ObjTexto extends ObjBase { tipo: 'texto'; texto: string; estilo: EstiloTexto; deOriginal?: boolean; angulo?: number; opacidad?: number }
-export interface ObjImagen extends ObjBase { tipo: 'imagen'; recurso: string; deOriginal?: boolean }
+export interface ObjTexto extends ObjBase { tipo: 'texto'; texto: string; estilo: EstiloTexto; deOriginal?: boolean; opacidad?: number }
+export interface ObjImagen extends ObjBase { tipo: 'imagen'; recurso: string; deOriginal?: boolean; corte?: Corte }
 /* trazos relativos a (x,y) medidos sobre una caja w0×h0; se estiran a w×h al redimensionar */
 export interface ObjTinta extends ObjBase { tipo: 'tinta'; trazos: number[][]; w0: number; h0: number; color: string; grosor: number }
 export interface ObjMarca extends ObjBase { tipo: 'marca'; modo: 'resaltar' | 'subrayar' | 'tachar'; color: string }

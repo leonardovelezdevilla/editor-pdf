@@ -8,6 +8,7 @@ export type Accion =
   | { t: 'cargar'; doc: Documento }
   | { t: 'agregar'; objs: Obj[]; quitar?: Quitar[] }
   | { t: 'cambiar'; id: string; cambios: Partial<Obj>; sinHistorial?: boolean }
+  | { t: 'mover'; a: { id: string; x: number; y: number }[] } // varios a la vez, en un solo paso del historial
   | { t: 'borrar'; ids: string[] }
   | { t: 'orden'; ids: string[]; a: 'frente' | 'fondo' }
   | { t: 'quitar'; zonas: Quitar[] }
@@ -36,6 +37,11 @@ export function reductor(e: Estado, a: Accion): Estado {
       const objetos = d.objetos.map(o => (o.id === a.id ? ({ ...o, ...a.cambios } as Obj) : o));
       if (a.sinHistorial) return { ...e, doc: { ...d, objetos }, version: e.version + 1, base: e.base ?? d };
       return conHistorial(e, { ...d, objetos });
+    }
+    case 'mover': {
+      const destinos = new Map(a.a.map(m => [m.id, m]));
+      const objetos = d.objetos.map(o => { const m = destinos.get(o.id); return m && (Math.abs(m.x - o.x) > 0.01 || Math.abs(m.y - o.y) > 0.01) ? { ...o, x: m.x, y: m.y } : o; });
+      return objetos.some((o, i) => o !== d.objetos[i]) ? conHistorial(e, { ...d, objetos }) : e;
     }
     case 'confirmar': return e.base ? conHistorial(e, e.doc) : e;
     case 'borrar': {

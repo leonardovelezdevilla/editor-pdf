@@ -2,13 +2,14 @@
 import { flushSync } from 'react-dom';
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { reductor, estadoInicial, docVacio, type Accion, type Estado } from '../core/estado';
-import { ESTILO_TEXTO, nuevoId, type Documento, type EstiloTexto, type Herramienta, type Obj, type Pagina, type Rect } from '../core/tipos';
+import { ESTILO_TEXTO, nuevoId, type Corte, type Documento, type EstiloTexto, type Herramienta, type Obj, type Pagina, type Rect } from '../core/tipos';
 import { abrirPdf, archivo, buscarEnPagina, cerrarArchivos, ErrorContrasena, olvidarArchivo, paginaPdf, todosLosArchivos } from '../core/pdf';
 import { guardarRecurso, importarImagen, limpiarRecursos, quitarRecursos, recurso, todosLosRecursos } from '../core/recursos';
 import { ErrorExportar, exportarDocumento } from '../core/exportar';
 import { guardarCopia, leerCopia, borrarCopia, type Copia } from '../core/autoguardado';
 import { descifrar, iniciarMotor } from '../core/motor';
 import { cargarFuente } from '../core/fuentes';
+import { ENTERA, enderezar, recortada } from '../core/geometria';
 import { RELLENO_INICIAL, type Relleno } from '../core/relleno';
 
 export interface Aviso { id: number; texto: string; tipo?: 'ok' | 'error' | 'info'; accion?: { texto: string; fn: () => void } }
@@ -39,6 +40,8 @@ interface Ctx {
   /** Copiar/pegar elementos: pegar sin punto los deja en la misma posición de la página actual. */
   copiar: () => number; pegar: (donde?: { pagina: string; x: number; y: number }) => void; hayCopiados: boolean;
   menu: Menu | null; setMenu: (m: Menu | null) => void;
+  /** Imagen que se está recortando y la parte que quedará. */
+  recorte: { id: string; c: Corte } | null; setRecorte: (r: { id: string; c: Corte } | null) => void; empezarRecorte: (id: string) => void; aplicarRecorte: () => void;
   avisos: Aviso[]; avisar: (texto: string, tipo?: Aviso['tipo'], accion?: Aviso['accion']) => void; cerrarAviso: (id: number) => void;
   dialogo: Dialogo; setDialogo: (d: Dialogo) => void;
   ocupado: string | null; setOcupado: (s: string | null) => void;
@@ -66,6 +69,9 @@ export const useEditor = () => useContext(C);
 const V = createContext<Ctx>(null!);
 export const useEditorVivo = () => useContext(V);
 
+/** Página pedida con irAPagina: mientras llega (y hasta que el usuario se desplace a mano) es la actual. */
+export const destino: { n: number | null } = { n: null };
+
 export function EditorProvider({ children }: { children: ReactNode }) {
   const [estado, despachar] = useReducer(reductor, undefined, estadoInicial);
   // Estado más reciente para acciones asíncronas (guardar, imprimir, deshacer desde un aviso).
@@ -91,6 +97,22 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const [menu, setMenu] = useState<Menu | null>(null);
   // Prepara en pantalla las fuentes que usa el documento.
   useEffect(() => { new Set(doc.objetos.flatMap(o => (o.tipo === 'texto' ? [o.estilo.fuente] : []))).forEach(f => cargarFuente(f)); }, [doc.objetos]);
+  const [recorte, setRecorteS] = useState<{ id: string; c: Corte } | null>(null);
+  const recorteRef = useRef(recorte);
+  const setRecorte = useCallback((r: { id: string; c: Corte } | null) => { recorteRef.current = r; setRecorteS(r); }, []);
+  const empezarRecorte = useCallback((id: string) => {
+    const o = estadoRef.current.doc.objetos.find(x => x.id === id); if (o?.tipo !== 'imagen') return;
+    setHerramientaS(h => (h === 'editar' ? h : 'seleccionar')); seleccionar([id]); setEditando(null); setRecorte({ id, c: o.corte ?? ENTERA });
+  }, [setRecorte]);
+  const aplicarRecorte = useCallback(() => {
+    const r = recorteRef.current; if (!r) return;
+    setRecorte(null);
+    const o = estadoRef.current.doc.objetos.find(x => x.id === r.id); if (o?.tipo !== 'imagen') return;
+    const k = o.corte ?? ENTERA;
+    if ((['x', 'y', 'w', 'h'] as const).some(l => Math.abs(k[l] - r.c[l]) > 0.0005)) despachar({ t: 'cambiar', id: o.id, cambios: recortada(o, r.c) });
+  }, [setRecorte]);
+  // Al pasar a otra cosa (otro elemento, otra herramienta, otra vista) el recorte se da por terminado.
+  useEffect(() => { if (recorteRef.current && (seleccion.length !== 1 || seleccion[0] !== recorteRef.current.id)) aplicarRecorte(); }, [seleccion, aplicarRecorte]);
   const [avisos, setAvisos] = useState<Aviso[]>([]);
   const [dialogo, setDialogo] = useState<Dialogo>(null);
   const [ocupado, setOcupado] = useState<string | null>(null);
@@ -116,7 +138,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   }, []);
   const setZoom = useCallback((z: number | ((z: number) => number)) => setZoomS(v => Math.min(4, Math.max(0.25, Math.round((typeof z === 'function' ? z(v) : z) * 100) / 100))), []);
   const irAPagina = useCallback((n: number) => {
-    setPaginaActual(n); setVista('documento');
+    destino.n = n; setPaginaActual(n); setVista('documento');
     requestAnimationFrame(() => document.querySelector(`[data-indice="${n}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   }, []);
   const paginaDeTrabajo = useCallback(() => doc.paginas[Math.min(paginaActual, doc.paginas.length - 1)], [doc.paginas, paginaActual]);
@@ -129,7 +151,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
 
   /* ---------- Abrir ---------- */
   const cargarDocumento = useCallback((nuevo: Documento) => {
-    despachar({ t: 'cargar', doc: nuevo }); seleccionar([]); setEditando(null); setPaginaActual(0); setBusqueda(null); setVersionGuardada(-1);
+    despachar({ t: 'cargar', doc: nuevo }); seleccionar([]); setEditando(null); setPaginaActual(0); destino.n = null; setBusqueda(null); setVersionGuardada(-1);
     versionGuardadaRef.current = -1; miCopia.current = false; avisoCopia.current = false;
   }, []);
 
@@ -199,10 +221,11 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     const pag = donde ? doc.paginas.find(p => p.id === donde.pagina) : paginaDeTrabajo(); if (!pag) return;
     try {
       const { id, ancho, alto } = await importarImagen(f);
-      const max = Math.min(pag.ancho * 0.6, 320); const esc = Math.min(1, max / ancho, (pag.alto * 0.5) / alto);
+      const [anchoV, altoV] = pag.giro % 180 ? [pag.alto, pag.ancho] : [pag.ancho, pag.alto]; // tal como se ve
+      const esc = Math.min(1, Math.min(anchoV * 0.6, 320) / ancho, (altoV * 0.5) / alto);
       const w = ancho * esc, h = alto * esc;
-      const x = donde ? donde.x - w / 2 : (pag.ancho - w) / 2, y = donde ? donde.y - h / 2 : (pag.alto - h) / 3;
-      agregarObjetos([{ id: nuevoId(), tipo: 'imagen', pagina: pag.id, x, y, w, h, recurso: id }]);
+      const x = donde ? donde.x - w / 2 : (pag.ancho - w) / 2, y = donde ? donde.y - h / 2 : (pag.alto - h) / (pag.giro ? 2 : 3);
+      agregarObjetos([enderezar({ id: nuevoId(), tipo: 'imagen', pagina: pag.id, x, y, w, h, recurso: id } as Obj, pag.giro)]);
       setHerramienta('seleccionar');
       avisar('Imagen añadida. Arrástrala para moverla y usa las esquinas para cambiar su tamaño.');
     } catch { avisar('No se pudo leer esa imagen.', 'error'); }
@@ -252,9 +275,9 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   /* ---------- Guardar ---------- */
   /* Termina la edición en curso (texto, campo, nota) y devuelve el estado ya con ese cambio. */
   const terminarEdicion = useCallback(() => {
-    flushSync(() => { (document.activeElement as HTMLElement)?.blur?.(); setEditando(null); });
+    flushSync(() => { (document.activeElement as HTMLElement)?.blur?.(); setEditando(null); aplicarRecorte(); });
     return estadoRef.current;
-  }, []);
+  }, [aplicarRecorte]);
   const generar = useCallback(async (d: Documento, paginas?: string[]) => {
     return exportarDocumento(paginas ? { ...d, paginas: d.paginas.filter(p => paginas.includes(p.id)) } : d);
   }, []);
@@ -313,7 +336,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const siguienteResultado = useCallback((paso: number) => setBusqueda(b => {
     if (!b || !b.lista.length) return b;
     const i = (b.i + paso + b.lista.length) % b.lista.length;
-    const n = doc.paginas.findIndex(p => p.id === b.lista[i].pagina); setPaginaActual(n);
+    const n = doc.paginas.findIndex(p => p.id === b.lista[i].pagina); destino.n = n; setPaginaActual(n);
     requestAnimationFrame(() => document.querySelector('.resultado.actual')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
     return { ...b, i };
   }), [doc.paginas]);
@@ -361,11 +384,11 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const valor = useMemo<Ctx>(() => ({
     estado, doc, despachar, herramienta, setHerramienta, seleccion, seleccionar, editando, setEditando, zoom, setZoom,
     paginaActual, setPaginaActual, irAPagina, vista, setVista, estiloNuevo, setEstiloNuevo, tinta, setTinta, colorMarca, setColorMarca, imitarCercano, setImitarCercano, cuentagotas, setCuentagotas, sello, setSello,
-    relleno, setRelleno, copiar, pegar, hayCopiados: copiados.length > 0, menu, setMenu,
+    relleno, setRelleno, copiar, pegar, hayCopiados: copiados.length > 0, menu, setMenu, recorte, setRecorte, empezarRecorte, aplicarRecorte,
     avisos, avisar, cerrarAviso, dialogo, setDialogo, ocupado, setOcupado, guardado, busqueda, buscar, siguienteResultado, cerrarBusqueda,
     copiaPendiente, recuperar, descartarCopia, abrirArchivos: (l, a) => abrirArchivos(l, a), abrirConClave: (f, c, a, cola) => abrirArchivos([f], a, c, cola), elegirArchivos, nuevoEnBlanco, insertarImagen, elegirImagen,
     agregarObjetos, borrarSeleccion, duplicarSeleccion, guardarPdf, imprimir, paginaDeTrabajo
-  }), [estado, doc, herramienta, setHerramienta, seleccion, editando, zoom, setZoom, paginaActual, irAPagina, vista, estiloNuevo, tinta, colorMarca, imitarCercano, setImitarCercano, cuentagotas, sello, relleno, setRelleno, copiar, pegar, copiados, menu, avisos, avisar, cerrarAviso, dialogo, ocupado, guardado, busqueda, buscar, siguienteResultado, cerrarBusqueda, copiaPendiente, recuperar, descartarCopia, abrirArchivos, elegirArchivos, nuevoEnBlanco, insertarImagen, elegirImagen, agregarObjetos, borrarSeleccion, duplicarSeleccion, guardarPdf, imprimir, paginaDeTrabajo]);
+  }), [estado, doc, herramienta, setHerramienta, seleccion, editando, zoom, setZoom, paginaActual, irAPagina, vista, estiloNuevo, tinta, colorMarca, imitarCercano, setImitarCercano, cuentagotas, sello, relleno, setRelleno, copiar, pegar, copiados, menu, recorte, setRecorte, empezarRecorte, aplicarRecorte, avisos, avisar, cerrarAviso, dialogo, ocupado, guardado, busqueda, buscar, siguienteResultado, cerrarBusqueda, copiaPendiente, recuperar, descartarCopia, abrirArchivos, elegirArchivos, nuevoEnBlanco, insertarImagen, elegirImagen, agregarObjetos, borrarSeleccion, duplicarSeleccion, guardarPdf, imprimir, paginaDeTrabajo]);
 
   const valorRef = useRef(valor); valorRef.current = valor;
   const vivo = useMemo(() => new Proxy({} as Ctx, { get: (_, k) => valorRef.current[k as keyof Ctx] }), []);

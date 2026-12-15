@@ -5,6 +5,7 @@ import { Organizar } from './ui/Organizar';
 import { Dialogos } from './ui/Dialogos';
 import { MenuContextual } from './ui/Menu';
 import { Icono } from './ui/Icono';
+import { rotar } from './core/geometria';
 import type { Herramienta } from './core/tipos';
 
 const TECLAS: Record<string, Herramienta> = { v: 'seleccionar', e: 'editar', t: 'texto', h: 'resaltar', d: 'dibujar', r: 'rect', n: 'nota', m: 'marcar' };
@@ -27,6 +28,10 @@ function Atajos() {
       if (ctrl && k === '-') { e.preventDefault(); ed.setZoom(z => z / 1.2); return; }
       if (ctrl && k === '0') { e.preventDefault(); ajustarAncho(ed); return; }
       if (escribiendo) return;
+      if (ed.recorte) { // recortando: Intro termina; Esc o deshacer lo dejan como estaba
+        if (e.key === 'Enter' && t.tagName !== 'BUTTON') { e.preventDefault(); ed.aplicarRecorte(); return; }
+        if (e.key === 'Escape' || (ctrl && k === 'z')) { e.preventDefault(); ed.setRecorte(null); return; }
+      }
       if (ctrl && k === 'z') { e.preventDefault(); ed.despachar({ t: e.shiftKey ? 'rehacer' : 'deshacer' }); ed.seleccionar([]); return; }
       if (ctrl && k === 'y') { e.preventDefault(); ed.despachar({ t: 'rehacer' }); ed.seleccionar([]); return; }
       if (ed.vista !== 'documento') return;
@@ -45,11 +50,14 @@ function Atajos() {
       if (e.key.startsWith('Arrow') && ed.seleccion.length) {
         e.preventDefault(); const paso = e.shiftKey ? 10 : 1;
         const dx = e.key === 'ArrowLeft' ? -paso : e.key === 'ArrowRight' ? paso : 0, dy = e.key === 'ArrowUp' ? -paso : e.key === 'ArrowDown' ? paso : 0;
-        ed.doc.objetos.filter(o => ed.seleccion.includes(o.id)).forEach(o => ed.despachar({ t: 'cambiar', id: o.id, cambios: { x: o.x + dx, y: o.y + dy }, sinHistorial: true }));
-        ed.despachar({ t: 'confirmar' }); return;
+        if (ed.recorte) return;
+        const giros = new Map(ed.doc.paginas.map(p => [p.id, p.giro])); // en una página girada, «arriba» es arriba en la pantalla
+        ed.despachar({ t: 'mover', a: ed.doc.objetos.filter(o => ed.seleccion.includes(o.id)).map(o => { const [a, b] = rotar(dx, dy, -(giros.get(o.pagina) ?? 0)); return { id: o.id, x: o.x + a, y: o.y + b }; }) }); return;
       }
       if (e.key === 'PageDown') { ed.irAPagina(Math.min(ed.doc.paginas.length - 1, ed.paginaActual + 1)); return; }
       if (e.key === 'PageUp') { ed.irAPagina(Math.max(0, ed.paginaActual - 1)); return; }
+      if (e.key === 'Home') { e.preventDefault(); ed.irAPagina(0); return; }
+      if (e.key === 'End') { e.preventDefault(); ed.irAPagina(ed.doc.paginas.length - 1); return; }
       if (!ctrl && !e.altKey && k === 'i') { ed.elegirImagen(); return; }
       if (!ctrl && !e.altKey && TECLAS[k]) ed.setHerramienta(TECLAS[k]);
     };

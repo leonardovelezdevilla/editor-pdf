@@ -4,10 +4,12 @@ import { useEditorVivo, type Resultados } from './Editor';
 import { bloquesDeTexto, paginaPdf, renderizar, archivo, deMarco, type BloqueTexto } from '../core/pdf';
 import { recurso, guardarRecurso } from '../core/recursos';
 import { estadoMotor, alCambiarMotor, imagenesOriginales, vistaPrevia, type ImagenOriginal } from '../core/motor';
-import { nuevoId, type EstiloTexto, type Herramienta, type Obj, type ObjTexto, type Pagina, type Quitar, type Rect } from '../core/tipos';
+import { nuevoId, type EstiloTexto, type Corte, type Herramienta, type Obj, type ObjTexto, type Pagina, type Quitar, type Rect } from '../core/tipos';
 import { cargarFuente } from '../core/fuentes';
 import { zonaParaTapar } from '../core/exportar';
 import { SELLO, anchoSello, basesSello, objetoRelleno } from '../core/relleno';
+import { angulo360, cajaDe, conTam, dentroDe, enderezar, esLinea as esUnaLinea, rotar, seGira } from '../core/geometria';
+import { Recorte } from './Recorte';
 import { cssTexto, altoTexto } from './texto';
 import { CamposFormulario } from './Formulario';
 
@@ -103,12 +105,12 @@ function Fondo({ p, zoom, zonas, visible, conFormulario }: { p: Pagina; zoom: nu
 /* ---------------- Objetos ---------------- */
 const ASAS = ['nw', 'ne', 'sw', 'se'] as const;
 
-export const ObjetoVista = memo(function ObjetoVista({ o, zoom, sel, editando, alTerminar }: { o: Obj; zoom: number; sel: boolean; editando: boolean; alTerminar: (o: ObjTexto, texto: string) => void }) {
+export const ObjetoVista = memo(function ObjetoVista({ o, zoom, sel, asas = true, editando, alTerminar }: { o: Obj; zoom: number; sel: boolean; asas?: boolean; editando: boolean; alTerminar: (o: ObjTexto, texto: string) => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  const esLinea = o.tipo === 'forma' && (o.forma === 'linea' || o.forma === 'flecha');
+  const esLinea = esUnaLinea(o);
   const r = esLinea ? normal(o) : o;
   const estilo: React.CSSProperties = { left: r.x * zoom, top: r.y * zoom, width: r.w * zoom, height: o.tipo === 'texto' ? undefined : r.h * zoom,
-    transform: o.tipo === 'texto' && o.angulo ? `rotate(${o.angulo}deg)` : undefined };
+    transform: o.angulo && !esLinea ? `rotate(${o.angulo}deg)` : undefined };
 
   const hecho = useRef(false);
   const terminar = (texto: string) => { if (hecho.current || o.tipo !== 'texto') return; hecho.current = true; alTerminar(o, texto.replace(/\n$/, '')); };
@@ -136,7 +138,10 @@ export const ObjetoVista = memo(function ObjetoVista({ o, zoom, sel, editando, a
         : <div className="texto-fijo" style={css}>{o.texto || ' '}</div>;
       break;
     }
-    case 'imagen': cuerpo = <img src={recurso(o.recurso)?.url} alt="" draggable={false} />; break;
+    case 'imagen': {
+      const k = o.corte, img = <img src={recurso(o.recurso)?.url} alt="" draggable={false} style={k && { position: 'absolute', left: `${-k.x / k.w * 100}%`, top: `${-k.y / k.h * 100}%`, width: `${100 / k.w}%`, height: `${100 / k.h}%` }} />;
+      cuerpo = k ? <div className="recortada">{img}</div> : img; break;
+    }
     case 'tapar': cuerpo = <div className="relleno" style={{ background: o.color }} />; break;
     case 'marca': cuerpo = <div className={`marca marca-${o.modo}`} style={{ ['--c' as any]: o.color }} />; break;
     case 'nota': cuerpo = <div className="nota-icono" style={{ background: o.color }} title={o.texto}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H10l-5 4z" fill="none" stroke="#5c4500" strokeWidth="1.6" strokeLinejoin="round" /></svg></div>; break;
@@ -165,17 +170,19 @@ export const ObjetoVista = memo(function ObjetoVista({ o, zoom, sel, editando, a
   return (
     <div className={`obj obj-${o.tipo}${sel ? ' sel' : ''}${editando ? ' editando' : ''}`} data-obj={o.id} style={estilo}>
       {cuerpo}
-      {sel && !editando && (esLinea
+      {sel && asas && !editando && (esLinea
         ? <><span className="asa" data-asa="ini" style={{ left: (o.x - r.x) * zoom - 7, top: (o.y - r.y) * zoom - 7 }} /><span className="asa" data-asa="fin" style={{ left: (o.x + o.w - r.x) * zoom - 7, top: (o.y + o.h - r.y) * zoom - 7 }} /></>
         : o.tipo !== 'nota' && ASAS.map(a => <span key={a} className={`asa asa-${a}`} data-asa={a} />))}
+      {sel && asas && !editando && seGira(o) && <span className="asa-giro" data-asa="giro" title="Arrastra para girar (con Mayús, de 15 en 15 grados)" />}
     </div>
   );
 });
 
 /* ---------------- Página ---------------- */
 type Arrastre =
-  | { k: 'mover'; x0: number; y0: number; orig: Map<string, Obj>; movido: boolean; asa?: string }
+  | { k: 'mover'; x0: number; y0: number; orig: Map<string, Obj>; movido: boolean; asa?: string; escribir?: string }
   | { k: 'caja'; x0: number; y0: number; x: number; y: number }
+  | { k: 'marco'; x0: number; y0: number; x: number; y: number; previos: string[] }
   | { k: 'tinta'; puntos: number[] };
 
 /* Solo recibe lo que muestra: cambiar otra página no la vuelve a pintar. Para actuar usa `ed`, que siempre lee lo más reciente. */
@@ -184,8 +191,10 @@ export interface PaginaProps {
   /** Ids seleccionados de esta página, separados por espacios (texto: se compara por valor). */
   elegidos: string; editando: string | null; cuentagotas: string | null; actual: boolean;
   busqueda: Resultados | null; formulario: Record<string, string | boolean> | null; conSello: boolean;
+  /** Hay un solo elemento elegido en todo el documento: lleva asas de tamaño y giro. */
+  unico: boolean; recorte: { id: string; c: Corte } | null;
 }
-export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramienta, objetos, zonas, elegidos, editando, cuentagotas, actual, busqueda, formulario, conSello }: PaginaProps) {
+export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramienta, objetos, zonas, elegidos, editando, cuentagotas, actual, busqueda, formulario, conSello, unico, recorte }: PaginaProps) {
   const ed = useEditorVivo();
   const { despachar } = ed;
   const seleccion = elegidos ? elegidos.split(' ') : [];
@@ -246,8 +255,8 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
   function aplicarEstilo(id: string, estilo: EstiloTexto) {
     const o = ed.doc.objetos.find(x => x.id === id); if (o?.tipo !== 'texto') return;
     const nuevo = { ...o.estilo, fuente: estilo.fuente, tam: estilo.tam, color: estilo.color, negrita: estilo.negrita, cursiva: estilo.cursiva, original: estilo.original };
-    despachar({ t: 'cambiar', id, cambios: { estilo: nuevo, h: altoTexto({ ...o, estilo: nuevo }) } });
-    cargarFuente(nuevo.fuente).then(() => despachar({ t: 'cambiar', id, cambios: { h: altoTexto({ ...o, estilo: nuevo }) }, sinHistorial: true }));
+    despachar({ t: 'cambiar', id, cambios: { estilo: nuevo, ...conTam(o, o.w, altoTexto({ ...o, estilo: nuevo })) } });
+    cargarFuente(nuevo.fuente).then(() => despachar({ t: 'cambiar', id, cambios: conTam(o, o.w, altoTexto({ ...o, estilo: nuevo })), sinHistorial: true }));
     ed.avisar(`Estilo copiado${estilo.original ? `: ${estilo.original}` : ''}, ${estilo.tam} pt.`);
   }
 
@@ -280,7 +289,7 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
     const { despachar } = ed;
     ed.setEditando(null);
     if (!texto.trim() && !o.deOriginal) { despachar({ t: 'borrar', ids: [o.id] }); ed.seleccionar([]); return; }
-    if (texto !== o.texto) despachar({ t: 'cambiar', id: o.id, cambios: { texto, h: altoTexto({ ...o, texto }) } });
+    if (texto !== o.texto) despachar({ t: 'cambiar', id: o.id, cambios: { texto, ...conTam(o, o.w, altoTexto({ ...o, texto })) } });
   }, [ed]);
 
   function abrirMenu(e: React.MouseEvent) {
@@ -294,8 +303,11 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
     ed.setMenu({ cx: e.clientX, cy: e.clientY, donde: { pagina: p.id, ...punto(e) } });
   }
 
+  const deRelleno = (pt: { x: number; y: number }) => enderezar(objetoRelleno(ed.relleno, p.id, pt, ed.estiloNuevo), p.giro, ed.relleno.que === 'fecha' ? 0 : 0.5);
+
   function alPulsar(e: React.PointerEvent) {
     if (e.button !== 0) return;
+    if (ed.recorte) { ed.aplicarRecorte(); return; } // un clic fuera termina el recorte
     const { doc, seleccion } = ed;
     const t = e.target as HTMLElement;
     if (t.closest('.texto-editable') || t.closest('.campo-form')) return;
@@ -321,9 +333,10 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
       const ids = e.shiftKey ? (seleccion.includes(id) ? seleccion.filter(x => x !== id) : [...seleccion, id]) : seleccion.includes(id) ? seleccion : [id];
       ed.seleccionar(ids);
       const o = doc.objetos.find(x => x.id === id)!;
-      if (h === 'editar' && o.tipo === 'texto' && !t.dataset.asa && e.detail >= 1 && seleccion.includes(id) && seleccion.length === 1) { ed.setEditando(id); return; }
+      // Con «Editar», un clic (sin arrastrar) en un texto ya elegido abre la escritura.
+      const escribir = h === 'editar' && o.tipo === 'texto' && !t.dataset.asa && seleccion.length === 1 && seleccion[0] === id;
       e.preventDefault();
-      setArr({ k: 'mover', x0: pt.x, y0: pt.y, orig: new Map(doc.objetos.filter(x => ids.includes(x.id)).map(x => [x.id, x])), movido: false, asa: t.dataset.asa });
+      setArr({ k: 'mover', x0: pt.x, y0: pt.y, orig: new Map(doc.objetos.filter(x => (t.dataset.asa ? x.id === id : ids.includes(x.id))).map(x => [x.id, x])), movido: false, asa: t.dataset.asa, escribir: escribir ? id : undefined });
       capa.current!.setPointerCapture(e.pointerId);
       return;
     }
@@ -338,21 +351,26 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
       const bl = t.closest('[data-bloque]') as HTMLElement | null;
       if (bl) { e.preventDefault(); convertirBloque(bloques.find(b => b.id === bl.dataset.bloque)!); return; }
     }
-    if (h === 'seleccionar' || h === 'editar') { ed.seleccionar([]); ed.setEditando(null); return; }
+    if (h === 'seleccionar' || h === 'editar') {
+      const previos = e.shiftKey ? seleccion : [];
+      ed.seleccionar(previos); ed.setEditando(null);
+      setArr({ k: 'marco', x0: pt.x, y0: pt.y, x: pt.x, y: pt.y, previos });
+      capa.current!.setPointerCapture(e.pointerId); return;
+    }
 
     e.preventDefault();
     if (h === 'texto') {
       const cerca = ed.imitarCercano ? bloqueCercano(pt) : null;
       const est = cerca ? { ...ed.estiloNuevo, ...estiloDeBloque(cerca), alinear: ed.estiloNuevo.alinear } : ed.estiloNuevo;
       if (cerca) cargarFuente(est.fuente);
-      const w = Math.max(80, Math.min(260, p.ancho - pt.x - 8)), x = Math.max(4, Math.min(pt.x, p.ancho - w - 4));
-      const o: ObjTexto = { id: nuevoId(), tipo: 'texto', pagina: p.id, x, y: pt.y - est.tam * 0.6, w, h: est.tam * 1.2, texto: '', estilo: est };
+      const libre = [p.ancho - pt.x, pt.y, pt.x, p.alto - pt.y][(p.giro / 90) % 4]; // espacio hacia la derecha, tal como se ve
+      const w = Math.max(80, Math.min(260, libre - 8)), x = p.giro ? pt.x : Math.max(4, Math.min(pt.x, p.ancho - w - 4));
+      const nuevo: ObjTexto = { id: nuevoId(), tipo: 'texto', pagina: p.id, x, y: pt.y - est.tam * 0.6, w, h: est.tam * 1.2, texto: '', estilo: est };
+      const o = p.giro ? dentroDe(enderezar(nuevo, p.giro, 0, 0.5), p) : nuevo;
       despachar({ t: 'agregar', objs: [o] }); ed.seleccionar([o.id]); ed.setHerramienta('seleccionar'); ed.setEditando(o.id); return;
     }
     if (h === 'marcar') {
-      const r = ed.relleno, o = objetoRelleno(r, p.id, pt, ed.estiloNuevo);
-      // Que no quede fuera de la página al pulsar cerca del borde.
-      o.x = Math.max(0, Math.min(o.x, p.ancho - o.w)); o.y = Math.max(0, Math.min(o.y, p.alto - o.h));
+      const r = ed.relleno, o = dentroDe(deRelleno(pt), p); // que no quede fuera de la página al pulsar cerca del borde
       if (r.que === 'fecha' || r.que === 'sello') { ed.agregarObjetos([o]); ed.setHerramienta('seleccionar'); setFantasma(null); }
       else { despachar({ t: 'agregar', objs: [o] }); ed.seleccionar([]); } // las marcas se ponen seguidas
       return;
@@ -368,8 +386,7 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
     if (h === 'firma') {
       if (!ed.sello) { ed.setDialogo({ tipo: 'firma' }); return; }
       const { recurso: rid, w, h: alto } = ed.sello;
-      const x = Math.min(Math.max(0, pt.x - w / 2), p.ancho - w), y = Math.min(Math.max(0, pt.y - alto / 2), p.alto - alto);
-      const o: Obj = { id: nuevoId(), tipo: 'imagen', pagina: p.id, x, y, w, h: alto, recurso: rid };
+      const o = dentroDe(enderezar({ id: nuevoId(), tipo: 'imagen', pagina: p.id, x: pt.x - w / 2, y: pt.y - alto / 2, w, h: alto, recurso: rid } as Obj, p.giro), p);
       ed.agregarObjetos([o]); ed.setSello(null); ed.setHerramienta('seleccionar'); setFantasma(null);
       ed.avisar('Firma colocada. Puedes moverla o cambiar su tamaño con las esquinas.'); return;
     }
@@ -388,22 +405,41 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
     const pt = punto(e);
     if (arr.k === 'tinta') { setArr({ k: 'tinta', puntos: [...arr.puntos, Math.round(pt.x * 10) / 10, Math.round(pt.y * 10) / 10] }); return; }
     if (arr.k === 'caja') { setArr({ ...arr, x: pt.x, y: pt.y }); return; }
-    const dx = pt.x - arr.x0, dy = pt.y - arr.y0;
+    if (arr.k === 'marco') {
+      setArr({ ...arr, x: pt.x, y: pt.y });
+      const r = normal({ x: arr.x0, y: arr.y0, w: pt.x - arr.x0, h: pt.y - arr.y0 }); if (r.w + r.h < 3 / zoom) return;
+      const toca = (o: Obj) => { const c = cajaDe(o); return c.x < r.x + r.w && c.x + c.w > r.x && c.y < r.y + r.h && c.y + c.h > r.y; };
+      const ids = [...new Set([...arr.previos, ...objetos.filter(toca).map(o => o.id)])];
+      if (ids.join() !== ed.seleccion.join()) ed.seleccionar(ids);
+      return;
+    }
+    let dx = pt.x - arr.x0, dy = pt.y - arr.y0;
     if (!arr.movido && Math.abs(dx) + Math.abs(dy) < 1.5 / zoom) return;
     if (!arr.movido) setArr({ ...arr, movido: true });
+    if (!arr.asa) { // el grupo se frena entero en el borde: no se deforma su disposición
+      const cs = [...arr.orig.values()].map(cajaDe), entre = (v: number, a: number, b: number) => (a > b ? v : Math.min(Math.max(v, a), b));
+      dx = entre(dx, Math.max(...cs.map(c => 10 - c.x - c.w)), Math.min(...cs.map(c => p.ancho - 10 - c.x)));
+      dy = entre(dy, Math.max(...cs.map(c => 10 - c.y - c.h)), Math.min(...cs.map(c => p.alto - 10 - c.y)));
+    }
     for (const [id, o] of arr.orig) {
       let c: Partial<Obj>;
-      if (!arr.asa) c = { x: Math.min(Math.max(o.x + dx, 10 - o.w), p.ancho - 10), y: Math.min(Math.max(o.y + dy, 10 - o.h), p.alto - 10) };
+      if (!arr.asa) c = { x: o.x + dx, y: o.y + dy };
+      else if (arr.asa === 'giro') {
+        let a = Math.atan2(pt.y - o.y - o.h / 2, pt.x - o.x - o.w / 2) * 180 / Math.PI + 90;
+        const recto = Math.round(a / 90) * 90; // se ajusta solo al pasar cerca de horizontal o vertical
+        a = e.shiftKey ? Math.round(a / 15) * 15 : Math.abs(a - recto) < 4 ? recto : Math.round(a);
+        c = { angulo: angulo360(a) };
+      }
       else if (arr.asa === 'ini') c = { x: o.x + dx, y: o.y + dy, w: o.w - dx, h: o.h - dy };
       else if (arr.asa === 'fin') c = { w: o.w + dx, h: o.h + dy };
       else {
         const izq = arr.asa.includes('w'), arriba = arr.asa.includes('n');
-        let w = Math.max(8, o.w + (izq ? -dx : dx)), hh = Math.max(8, o.h + (arriba ? -dy : dy));
+        const [lx, ly] = rotar(dx, dy, -(o.angulo ?? 0)); // movimiento medido sobre los lados del elemento
+        let w = Math.max(8, o.w + (izq ? -lx : lx)), hh = Math.max(8, o.h + (arriba ? -ly : ly));
         const proporcion = o.tipo === 'sello' || (o.tipo === 'imagen' || o.tipo === 'tinta') !== e.shiftKey;
-        if (o.tipo === 'texto') hh = o.h;
+        if (o.tipo === 'texto') hh = altoTexto({ ...o, w });
         else if (proporcion) { const k = Math.max(w / o.w, hh / o.h); w = o.w * k; hh = o.h * k; }
-        c = { w, h: hh, x: izq ? o.x + o.w - w : o.x, y: arriba && o.tipo !== 'texto' ? o.y + o.h - hh : o.y };
-        if (o.tipo === 'texto') c = { ...c, h: altoTexto({ ...o, w }) };
+        c = conTam(o, w, hh, izq ? 1 : 0, arriba && o.tipo !== 'texto' ? 1 : 0);
       }
       despachar({ t: 'cambiar', id, cambios: c, sinHistorial: true });
     }
@@ -413,7 +449,8 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
     const arr = arrRef.current;
     if (!arr) return;
     setArr(null);
-    if (arr.k === 'mover') { if (arr.movido) despachar({ t: 'confirmar' }); return; }
+    if (arr.k === 'marco') return;
+    if (arr.k === 'mover') { if (arr.movido) despachar({ t: 'confirmar' }); else if (arr.escribir) ed.setEditando(arr.escribir); return; }
     if (arr.k === 'tinta') {
       const xs = arr.puntos.filter((_, i) => i % 2 === 0), ys = arr.puntos.filter((_, i) => i % 2 === 1);
       if (xs.length < 2) return;
@@ -448,15 +485,17 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
         style={{ width: ancho, height: alto, transform: p.giro ? `rotate(${p.giro}deg)` : undefined }}>
         {visible && <Fondo p={p} zoom={zoom} zonas={zonas} visible={visible} conFormulario={!!conFormulario} />}
         <div className="capa" ref={capa} onPointerLeave={() => setFantasma(null)} onPointerDown={alPulsar} onPointerMove={alMover} onPointerUp={alSoltar} onPointerCancel={alSoltar} onContextMenu={abrirMenu}
-          onDoubleClick={e => { const el = (e.target as HTMLElement).closest('[data-obj]') as HTMLElement | null; const o = el && ed.doc.objetos.find(x => x.id === el.dataset.obj); if (o?.tipo === 'texto') ed.setEditando(o.id); }}>
+          onDoubleClick={e => { /* el arrastre captura el puntero: se mira qué hay debajo, no e.target */ const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-obj]') as HTMLElement | null; const o = el && ed.doc.objetos.find(x => x.id === el.dataset.obj); if (o?.tipo === 'texto') ed.setEditando(o.id); else if (o?.tipo === 'imagen') ed.empezarRecorte(o.id); }}>
           {imgsVisibles.map((im, i) => <div key={i} className="img-original" data-img={imgs.indexOf(im)} title="Clic para mover, achicar o eliminar esta imagen" style={{ left: im.x * zoom, top: im.y * zoom, width: im.w * zoom, height: im.h * zoom }} />)}
           {bloquesVisibles.map(b => <div key={b.id} className="bloque" data-bloque={b.id} title={cuentagotas ? "Clic para copiar el estilo de este texto" : "Clic para editar este texto"} style={{ left: b.x * zoom - 2, top: b.y * zoom - 2, width: b.w * zoom + 4, height: b.h * zoom + 4 }} />)}
-          {objetos.map(o => <ObjetoVista key={o.id} o={o} zoom={zoom} sel={seleccion.includes(o.id)} editando={editando === o.id} alTerminar={terminarTexto} />)}
+          {objetos.map(o => <ObjetoVista key={o.id} o={o} zoom={zoom} sel={seleccion.includes(o.id) && recorte?.id !== o.id} asas={unico} editando={editando === o.id} alTerminar={terminarTexto} />)}
+          {recorte && objetos.map(o => o.id === recorte.id && o.tipo === 'imagen' && <Recorte key={o.id} o={o} c={recorte.c} zoom={zoom} giro={p.giro} />)}
+          {arr?.k === 'marco' && (arr.x !== arr.x0 || arr.y !== arr.y0) && <Previa arr={arr} zoom={zoom} herramienta="marco" ed={ed} />}
           {resultados.map(r => <div key={r.i} className={`resultado${busqueda!.i === r.i ? ' actual' : ''}`} style={{ left: r.rect.x * zoom, top: r.rect.y * zoom, width: r.rect.w * zoom, height: r.rect.h * zoom }} />)}
           {visible && conFormulario && <CamposFormulario p={p} zoom={zoom} formulario={formulario!} />}
           {arr?.k === 'caja' && <Previa arr={arr} zoom={zoom} herramienta={herramienta} ed={ed} />}
-          {fantasma && herramienta === 'marcar' && <div className="fantasma-obj" aria-hidden="true"><ObjetoVista o={objetoRelleno(ed.relleno, p.id, fantasma, ed.estiloNuevo)} zoom={zoom} sel={false} editando={false} alTerminar={terminarTexto} /></div>}
-          {fantasma && herramienta === 'firma' && conSello && ed.sello && <img className="fantasma" src={recurso(ed.sello.recurso)?.url} alt="" style={{ left: (fantasma.x - ed.sello.w / 2) * zoom, top: (fantasma.y - ed.sello.h / 2) * zoom, width: ed.sello.w * zoom, height: ed.sello.h * zoom }} />}
+          {fantasma && herramienta === 'marcar' && <div className="fantasma-obj" aria-hidden="true"><ObjetoVista o={deRelleno(fantasma)} zoom={zoom} sel={false} editando={false} alTerminar={terminarTexto} /></div>}
+          {fantasma && herramienta === 'firma' && conSello && ed.sello && <img className="fantasma" src={recurso(ed.sello.recurso)?.url} alt="" style={{ left: (fantasma.x - ed.sello.w / 2) * zoom, top: (fantasma.y - ed.sello.h / 2) * zoom, width: ed.sello.w * zoom, height: ed.sello.h * zoom, transform: p.giro ? `rotate(${-p.giro}deg)` : undefined }} />}
           {arr?.k === 'tinta' && <svg className="svg-capa"><polyline points={arr.puntos.map(v => v * zoom).join(' ')} fill="none" stroke={ed.tinta.color} strokeWidth={ed.tinta.grosor * zoom} strokeLinecap="round" strokeLinejoin="round" /></svg>}
         </div>
       </div>

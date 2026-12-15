@@ -30,6 +30,7 @@ export function MenuContextual() {
   const filas: Fila[] = ids.length ? [
     uno?.tipo === 'texto' ? { n: 'editar', t: 'Editar texto', atajo: 'Intro', fn: () => ed.setEditando(uno.id) } : null,
     uno?.tipo === 'texto' ? { n: 'cuentagotas', t: 'Copiar estilo de otro texto', fn: () => ed.setCuentagotas(uno.id) } : null,
+    uno?.tipo === 'imagen' ? { n: 'recortar', t: 'Recortar imagen', fn: () => ed.empezarRecorte(uno.id) } : null,
     { n: 'tijera', t: 'Cortar', atajo: 'Ctrl+X', fn: () => { if (!document.execCommand('cut')) { ed.copiar(); ed.borrarSeleccion(); } } },
     { n: 'copiar', t: 'Copiar', atajo: 'Ctrl+C', fn: () => { if (!document.execCommand('copy')) ed.copiar(); } },
     { n: 'sello', t: 'Pegar aquí', no: !ed.hayCopiados, fn: () => ed.pegar(menu.donde) },

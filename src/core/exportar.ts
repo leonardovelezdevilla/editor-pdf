@@ -6,7 +6,8 @@ import {
 import { SELLO, basesSello } from './relleno';
 import type { Documento, Obj, ObjTexto, EstiloTexto, Pagina, Quitar } from './tipos';
 import { archivo } from './pdf';
-import { recurso } from './recursos';
+import { recurso, recortarImagen } from './recursos';
+import { rotar } from './geometria';
 import { redactarArchivo, estadoMotor, iniciarMotor, type Zona } from './motor';
 import fontkit from '@pdf-lib/fontkit';
 import { defFuente, bytesFuente, cargarFuente, familiaCss, type Variante } from './fuentes';
@@ -113,14 +114,19 @@ async function dibujarTexto(doc: PDFDocument, pag: PDFPage, c: Caja, o: ObjTexto
 
 /* ---------- Objetos ---------- */
 async function dibujarObjeto(doc: PDFDocument, pag: PDFPage, c: Caja, o: Obj, cache: Map<string, FuentePdf>, imgs: Map<string, any>, avisos: Set<string>) {
-  const rot = degrees(angulo(c));
-  const [bx, by] = aPdf(c, o.x, o.y + o.h); // esquina inferior izquierda del objeto
+  // Giro propio del objeto, alrededor de su centro.
+  const ang = o.angulo ?? 0, cx = o.x + o.w / 2, cy = o.y + o.h / 2;
+  const girado = (vx: number, vy: number): [number, number] => { const [a, b] = rotar(vx - cx, vy - cy, ang); return [cx + a, cy + b]; };
+  const P = (vx: number, vy: number) => aPdf(c, ...girado(vx, vy));
+  const rot = degrees(angulo(c) - ang);
+  const [bx, by] = P(o.x, o.y + o.h); // esquina inferior izquierda del objeto
   switch (o.tipo) {
     case 'texto': return dibujarTexto(doc, pag, c, o, cache, avisos);
     case 'imagen': {
       const r = recurso(o.recurso); if (!r) return;
-      if (!imgs.has(o.recurso)) imgs.set(o.recurso, r.mime === 'image/jpeg' ? await doc.embedJpg(r.bytes) : await doc.embedPng(r.bytes));
-      pag.drawImage(imgs.get(o.recurso), { x: bx, y: by, width: o.w, height: o.h, rotate: rot });
+      const clave = o.recurso + (o.corte ? JSON.stringify(o.corte) : '');
+      if (!imgs.has(clave)) { const f = o.corte ? await recortarImagen(r, o.corte) : r; imgs.set(clave, f.mime === 'image/jpeg' ? await doc.embedJpg(f.bytes) : await doc.embedPng(f.bytes)); }
+      pag.drawImage(imgs.get(clave), { x: bx, y: by, width: o.w, height: o.h, rotate: rot });
       return;
     }
     case 'tapar': pag.drawRectangle({ x: bx, y: by, width: o.w, height: o.h, color: hexARgb(o.color), rotate: rot }); return;
@@ -134,7 +140,7 @@ async function dibujarObjeto(doc: PDFDocument, pag: PDFPage, c: Caja, o: Obj, ca
     case 'forma': {
       const color = hexARgb(o.color), relleno = o.relleno ? hexARgb(o.relleno) : undefined;
       if (o.forma === 'rect') pag.drawRectangle({ x: bx, y: by, width: o.w, height: o.h, borderColor: color, borderWidth: o.grosor, color: relleno, rotate: rot });
-      else if (o.forma === 'elipse') { const [cx, cy] = aPdf(c, o.x + o.w / 2, o.y + o.h / 2); const giro = angulo(c) % 180 === 90; pag.drawEllipse({ x: cx, y: cy, xScale: (giro ? o.h : o.w) / 2, yScale: (giro ? o.w : o.h) / 2, borderColor: color, borderWidth: o.grosor, color: relleno }); }
+      else if (o.forma === 'elipse') { const [ex, ey] = aPdf(c, cx, cy); pag.drawEllipse({ x: ex, y: ey, xScale: o.w / 2, yScale: o.h / 2, borderColor: color, borderWidth: o.grosor, color: relleno, rotate: rot }); }
       else {
         // línea/flecha: de (x,y) a (x+w,y+h); w/h pueden ser negativos
         const a = aPdf(c, o.x, o.y), b = aPdf(c, o.x + o.w, o.y + o.h);
@@ -151,13 +157,13 @@ async function dibujarObjeto(doc: PDFDocument, pag: PDFPage, c: Caja, o: Obj, ca
       const clave = 'sello:negrita';
       if (!cache.has(clave)) cache.set(clave, { f: await doc.embedFont(StandardFonts.HelveticaBold), base: 0 });
       const f = cache.get(clave)!.f;
-      const [ox, oy] = aPdf(c, o.x, o.y), X = o.w0 - b, Y = o.h0 - b;
+      const [ox, oy] = P(o.x, o.y), X = o.w0 - b, Y = o.h0 - b;
       pag.drawSvgPath(`M ${b + r} ${b} H ${X - r} Q ${X} ${b} ${X} ${b + r} V ${Y - r} Q ${X} ${Y} ${X - r} ${Y} H ${b + r} Q ${b} ${Y} ${b} ${Y - r} V ${b + r} Q ${b} ${b} ${b + r} ${b} Z`,
         { x: ox, y: oy, scale: k, borderColor: color, borderWidth: SELLO.borde, rotate: rot });
       for (const [t, tam, base] of [[o.texto, SELLO.tam, basesSello.texto], [o.sub, SELLO.sub, basesSello.sub]] as const) {
         if (!t) continue;
         const s = limpiar(f, t, avisos), w = f.widthOfTextAtSize(s, tam * k);
-        const [x, y] = aPdf(c, o.x + (o.w - w) / 2, o.y + base * k);
+        const [x, y] = P(o.x + (o.w - w) / 2, o.y + base * k);
         pag.drawText(s, { x, y, size: tam * k, font: f, color, rotate: rot });
       }
       return;
@@ -165,11 +171,11 @@ async function dibujarObjeto(doc: PDFDocument, pag: PDFPage, c: Caja, o: Obj, ca
     case 'tinta': {
       const [ox, oy] = aPdf(c, 0, 0);
       const sx = o.w / (o.w0 || 1), sy = o.h / (o.h0 || 1);
-      const px = (i: number, t: number[]) => `${o.x + t[i] * sx} ${o.y + t[i + 1] * sy}`;
+      const px = (i: number, t: number[]) => girado(o.x + t[i] * sx, o.y + t[i + 1] * sy).join(' ');
       for (const t of o.trazos) {
         if (t.length < 4) continue;
         let d = `M ${px(0, t)}`; for (let i = 2; i < t.length; i += 2) d += ` L ${px(i, t)}`;
-        pag.drawSvgPath(d, { x: ox, y: oy, borderColor: hexARgb(o.color), borderWidth: o.grosor, rotate: rot, borderLineCap: LineCapStyle.Round });
+        pag.drawSvgPath(d, { x: ox, y: oy, borderColor: hexARgb(o.color), borderWidth: o.grosor, rotate: degrees(angulo(c)), borderLineCap: LineCapStyle.Round });
       }
       return;
     }

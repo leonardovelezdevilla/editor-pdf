@@ -273,6 +273,7 @@ kbd { font: 11px var(--font); border: 1px solid var(--line); border-bottom-width
 .tarjeta { position: relative; }
 .tarjeta.destino { background: var(--accent-soft); }
 .tarjeta.destino::before { content: ''; position: absolute; left: -11px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--accent); } /* línea de inserción en el hueco: «va antes de esta» */
+.tarjeta.destino-fin::after { content: ''; position: absolute; right: -11px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--accent); }
 .tarjeta.moviendo { opacity: .4; }
 .tarjeta-hoja { position: relative; border: 2px solid transparent; border-radius: 4px; padding: 0; background: none; cursor: grab; }
 .tarjeta-hoja .mini-hoja { box-shadow: var(--shadow-page); }

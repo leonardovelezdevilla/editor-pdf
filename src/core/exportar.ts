@@ -42,6 +42,7 @@ const NOMBRES: Record<string, StandardFonts> = {
 /* Posición de la línea base dentro de una línea de alto 1.2 (igual que el CSS del editor). */
 export const BASE: Record<string, number> = { sans: 0.947, serif: 0.9375, mono: 0.867 };
 export const INTERLINEA = 1.2;
+export const interlinea = (e: EstiloTexto) => e.interlinea ?? INTERLINEA;
 
 interface FuentePdf { f: PDFFont; base: number }
 const RESPALDO: Record<string, string> = { 'Sin serifa': 'sans', 'Con serifa': 'serif', Monoespaciada: 'mono', Manuscrita: 'sans' };
@@ -123,31 +124,38 @@ async function componer(doc: PDFDocument, cache: Map<string, FuentePdf>, e: Esti
   };
 }
 
-export function ajustarLineas(texto: string, medir: (s: string) => number, ancho: number): string[] {
-  const out: string[] = [];
+export const ajustarLineas = (texto: string, medir: (s: string) => number, ancho: number): string[] => partirLineas(texto, medir, ancho).map(l => l.t);
+/** sigue: la línea se cortó por falta de sitio (solo esas se justifican). */
+function partirLineas(texto: string, medir: (s: string) => number, ancho: number): { t: string; sigue: boolean }[] {
+  const out: { t: string; sigue: boolean }[] = [];
   for (const parrafo of texto.split('\n')) {
     const palabras = parrafo.split(/(\s+)/); let linea = '';
     for (const p of palabras) {
       const prueba = linea + p;
-      if (linea && medir(prueba.trimEnd()) > ancho + 0.5 && p.trim()) { out.push(linea.trimEnd()); linea = p.trimStart(); }
+      if (linea && medir(prueba.trimEnd()) > ancho + 0.5 && p.trim()) { out.push({ t: linea.trimEnd(), sigue: true }); linea = p.trimStart(); }
       else linea = prueba;
     }
-    out.push(linea.trimEnd());
+    out.push({ t: linea.trimEnd(), sigue: false });
   }
   return out;
 }
 
 async function dibujarTexto(doc: PDFDocument, pag: PDFPage, c: Caja, o: ObjTexto, cache: Map<string, FuentePdf>, avisos: Set<string>) {
   const t = await componer(doc, cache, o.estilo, o.texto, avisos), tam = o.estilo.tam;
-  const lineas = ajustarLineas(t.texto, t.medir, o.w);
+  const lineas = partirLineas(t.texto, t.medir, o.w), alto = tam * interlinea(o.estilo), base = t.base + (interlinea(o.estilo) - INTERLINEA) / 2;
   const th = (o.angulo ?? 0) * Math.PI / 180, cx = o.x + o.w / 2, cy = o.y + o.h / 2;
   for (let i = 0; i < lineas.length; i++) {
-    const l = lineas[i], ancho = t.medir(l);
+    const l = lineas[i].t, ancho = t.medir(l);
     const dx = o.estilo.alinear === 'center' ? (o.w - ancho) / 2 : o.estilo.alinear === 'right' ? o.w - ancho : 0;
-    let vx = o.x + dx, vy = o.y + tam * INTERLINEA * i + tam * t.base;
-    if (th) { const ux = vx - cx, uy = vy - cy; vx = cx + ux * Math.cos(th) - uy * Math.sin(th); vy = cy + ux * Math.sin(th) + uy * Math.cos(th); }
-    const [x, y] = aPdf(c, vx, vy);
-    await t.dibujar(pag, l, x, y, { color: o.estilo.color, rotate: angulo(c) - (o.angulo ?? 0), opacity: o.opacidad });
+    const poner = async (s: string, dx: number) => {
+      let vx = o.x + dx, vy = o.y + alto * i + tam * base;
+      if (th) { const ux = vx - cx, uy = vy - cy; vx = cx + ux * Math.cos(th) - uy * Math.sin(th); vy = cy + ux * Math.sin(th) + uy * Math.cos(th); }
+      const [x, y] = aPdf(c, vx, vy);
+      await t.dibujar(pag, s, x, y, { color: o.estilo.color, rotate: angulo(c) - (o.angulo ?? 0), opacity: o.opacidad });
+    };
+    const huecos = l.split(' ').length - 1, extra = (o.w - ancho) / huecos;
+    if (o.estilo.alinear !== 'justify' || !lineas[i].sigue || !huecos || extra <= 0) { await poner(l, dx); continue; }
+    let u = 0; for (const s of l.split(/(?<= )/)) { await poner(s, u); u += t.medir(s) + extra; } // justificado: el sobrante se reparte entre las palabras
   }
 }
 

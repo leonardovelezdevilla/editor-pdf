@@ -2,8 +2,8 @@
 import { aVista, deMarco } from '../core/pdf';
 import { franja, parteDe, type BloqueTexto } from '../core/bloques';
 import { nuevoId, type EstiloTexto, type ObjTexto, type Quitar } from '../core/tipos';
-import { INTERLINEA } from '../core/exportar';
-import { altoTexto, anchoTexto } from './texto';
+import { interlinea } from '../core/exportar';
+import { altoTexto, anchoTexto, baseLinea } from './texto';
 
 /** en: inicio en el marco del texto, si se coloca corrido respecto al original. */
 export function objetoDeBloque(b: BloqueTexto, pagina: string, estilo: EstiloTexto, texto = b.texto, fondo?: string, en = b.marco.u): { o: ObjTexto; zonas: Quitar[]; colocar: (x: ObjTexto) => Partial<ObjTexto> } {
@@ -12,15 +12,15 @@ export function objetoDeBloque(b: BloqueTexto, pagina: string, estilo: EstiloTex
     return { id: nuevoId('q'), pagina, que: 'texto', ...aVista({ x: r.x - 0.5, y: r.y, w: r.w + 1, h: r.h }, b.angulo), linea: aVista({ x: m.x - 1, y: m.y - m.h * 0.13, w: m.w + 2 + (b.oculto ? m.h * 0.2 : 0), h: m.h * 1.2 }, b.angulo), ...(b.oculto ? { fondo: fondo ?? '#ffffff' } : {}) };
   });
   // Una línea suelta puede crecer hasta su vecina o el margen; un párrafo conserva su ancho.
-  const suelto = b.filas.length === 1 || texto.includes('\n'), justo = b.marco.w * 1.04 + 2, centro = en + b.marco.w / 2, izq = Math.max(...b.filas.map(f => f.izquierda)), der = Math.min(...b.filas.map(f => f.derecha));
+  const suelto = b.filas.length === 1 || texto.includes('\n'), justo = estilo.alinear === 'justify' ? b.marco.w + 0.5 : b.marco.w * 1.04 + 2, base = b.filas[0].marco.y + b.filas[0].marco.h * 0.85 / 1.15, centro = en + b.marco.w / 2, izq = Math.max(...b.filas.map(f => f.izquierda)), der = Math.min(...b.filas.map(f => f.derecha));
   const cabe = estilo.alinear === 'center' ? 2 * Math.min(der - centro, centro - izq) : estilo.alinear === 'right' ? en + b.marco.w - izq : der - en;
   const w = !suelto ? justo : Math.max(justo, Math.min(cabe, texto === b.texto ? justo + estilo.tam * 15 : anchoTexto(texto, estilo) + 2));
   const u = estilo.alinear === 'center' ? centro - w / 2 : estilo.alinear === 'right' ? en + b.marco.w - w : en;
   const o: ObjTexto = { id: nuevoId(), tipo: 'texto', pagina, x: u, y: b.marco.v, w, h: b.marco.h, texto, estilo, deOriginal: true };
   // Texto girado (página con /Rotate): la caja se define en el marco del texto y se gira alrededor de su centro.
   const colocar = (x: ObjTexto): Partial<ObjTexto> => {
-    const h = altoTexto(x); if (!b.angulo) return { h };
-    const [cx, cy] = deMarco(u + x.w / 2, b.marco.v + h / 2, b.angulo);
+    const h = altoTexto(x), v = base - baseLinea(x.estilo) * x.estilo.tam; if (!b.angulo) return { h, y: v }; // la primera línea queda a la altura exacta de la original
+    const [cx, cy] = deMarco(u + x.w / 2, v + h / 2, b.angulo);
     return { h, x: cx - x.w / 2, y: cy - h / 2, angulo: b.angulo };
   };
   Object.assign(o, colocar(o));
@@ -52,7 +52,7 @@ export function reemplazarEnBloque(b: BloqueTexto, pagina: string, re: RegExp, p
         if (en !== null && en > fin) return null;
         continue;
       }
-      const p = parteDe(b, f, f.tramos), texto = cambiar(f.texto), al = una ? p.estilo.alinear : b.estilo.alinear, m = f.marco, centro = m.x + m.w / 2;
+      const p = parteDe(b, f, f.tramos), texto = cambiar(f.texto), al = una ? p.estilo.alinear : b.estilo.alinear === 'justify' ? 'left' : b.estilo.alinear, m = f.marco, centro = m.x + m.w / 2;
       const sitio = Math.max(m.w * 1.02, al === 'center' ? 2 * Math.min(fin - centro, centro - f.izquierda) : al === 'right' ? m.x + m.w - f.izquierda : fin - m.x);
       const ancho = anchoTexto(texto, p.estilo), k = Math.min(1, sitio / Math.max(1, ancho)); if (k < minimo) return null;
       p.estilo = { ...p.estilo, alinear: al, tam: k < 1 ? Math.floor(p.estilo.tam * k * 10) / 10 : p.estilo.tam };
@@ -63,7 +63,10 @@ export function reemplazarEnBloque(b: BloqueTexto, pagina: string, re: RegExp, p
   const entero = (): Reemplazo => { const r: Reemplazo = { objs: [], zonas: [], simple: b.mixto }; poner(r, b, cambiar(b.texto)); return r; };
   // Una coincidencia partida entre dos líneas solo se puede cambiar rehaciendo el párrafo.
   if (b.filas.reduce((n, f) => n + veces(f.texto, re), 0) !== veces(b.texto, re)) return entero();
+  // Un párrafo corrido se rehace entero si cabe en sus mismas líneas: así después se puede seguir editando como párrafo.
+  const e = entero(), cabe = e.objs.every(o => o.h < b.filas.length * b.estilo.tam * interlinea(b.estilo) + 1);
+  if (!una && cabe && !b.mixto && !b.oculto && !b.texto.includes('\n')) return e;
   const suelto = una || b.texto.includes('\n'), r = porFilas(suelto ? Infinity : b.marco.u + b.marco.w + b.estilo.tam * 0.5, 1); if (r) return r;
-  const e = entero(); if (!una && e.objs.every(o => o.h < b.filas.length * b.estilo.tam * INTERLINEA + 1)) return e;
+  if (!una && cabe) return e;
   return porFilas(Infinity, 1) ?? porFilas(Infinity, una ? 0.7 : 0.88) ?? e;
 }

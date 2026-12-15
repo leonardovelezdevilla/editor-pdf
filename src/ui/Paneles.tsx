@@ -60,6 +60,7 @@ export function Cabecera() {
         <button className="btn btn-icono" onClick={() => ed.setZoom(z => z / 1.2)} aria-label="Alejar" title="Alejar (Ctrl -)"><Icono n="alejar" /></button>
         <button className="btn zoom-val" onClick={() => ajustarAncho(ed)} title="Ajustar al ancho">{Math.round(ed.zoom * 100)} %</button>
         <button className="btn btn-icono" onClick={() => ed.setZoom(z => z * 1.2)} aria-label="Acercar" title="Acercar (Ctrl +)"><Icono n="acercar" /></button>
+        <button className="btn btn-icono secundario" onClick={() => ajustarPagina(ed)} aria-label="Ver la página completa" title="Ver la página completa"><Icono n="pagina-entera" /></button>
       </div>}
       <button className="btn btn-icono secundario" onClick={cambiarTema} aria-label={tema === 'oscuro' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'} title="Modo claro u oscuro"><Icono n={tema === 'oscuro' ? 'sol' : 'luna'} /></button>
       <button className="btn btn-icono secundario" onClick={() => ed.setDialogo({ tipo: 'ayuda' })} aria-label="Ayuda y atajos" title="Ayuda"><Icono n="info" /></button>
@@ -73,6 +74,12 @@ export function ajustarAncho(ed: ReturnType<typeof useEditor>) {
   const l = document.querySelector('.lienzo'); if (!l || !ed.doc.paginas.length) return;
   const max = Math.max(...ed.doc.paginas.map(p => (p.giro % 180 ? p.alto : p.ancho)));
   ed.setZoom(Math.min(2, (l.clientWidth - 64) / max));
+}
+
+function ajustarPagina(ed: ReturnType<typeof useEditor>) {
+  const l = document.querySelector('.lienzo'), p = ed.doc.paginas[ed.paginaActual]; if (!l || !p) return;
+  const [w, h] = p.giro % 180 ? [p.alto, p.ancho] : [p.ancho, p.alto];
+  ed.setZoom(Math.min(2, (l.clientWidth - 64) / w, (l.clientHeight - 32) / h)); const n = ed.paginaActual; setTimeout(() => ed.irAPagina(n), 60);
 }
 
 /* ---------------- Riel de herramientas ---------------- */
@@ -190,9 +197,10 @@ function EstiloTextoControles({ e, poner, vivo, fin, extra }: { e: EstiloTexto; 
       </div></div>
     </div>
     <div className="campo"><span>Alineación</span><div className="segmentado" role="radiogroup" aria-label="Alineación" onKeyDown={flechas}>
-      {([['left', 'izquierda', 'Izquierda'], ['center', 'centro', 'Centro'], ['right', 'derecha', 'Derecha']] as const).map(([v, n, t]) =>
+      {([['left', 'izquierda', 'Izquierda'], ['center', 'centro', 'Centro'], ['right', 'derecha', 'Derecha'], ['justify', 'justificar', 'Justificar']] as const).map(([v, n, t]) =>
         <button key={v} role="radio" aria-checked={e.alinear === v} aria-label={t} onMouseDown={x => x.preventDefault()} onClick={() => poner({ alinear: v })}><Icono n={n} /></button>)}
     </div></div>
+    <label className="campo"><span>Distancia entre líneas</span><Numero min={0.8} max={4} step={0.1} valor={Math.round((e.interlinea ?? 1.2) * 100) / 100} poner={n => (vivo ?? poner)({ interlinea: n })} fin={fin} /></label>
     <Colores valor={e.color} poner={c => poner({ color: c })} vivo={vivo && (c => vivo({ color: c }))} fin={fin} etiqueta="Color" />
   </>;
 }
@@ -326,7 +334,7 @@ export function Propiedades() {
       {h === 'texto' && <>
         <label className="check-fila"><input type="checkbox" checked={ed.imitarCercano} onChange={e => ed.setImitarCercano(e.target.checked)} />Imitar el texto de al lado (fuente, tamaño y color)</label>
         <p className="ayuda">{ed.imitarCercano ? 'Al hacer clic junto a un texto del PDF, el nuevo texto copiará su estilo. Si no hay texto cerca, se usa el de abajo.' : 'Se usará este estilo:'}</p>
-        <EstiloTextoControles e={ed.estiloNuevo} poner={c => { ed.setEstiloNuevo({ ...ed.estiloNuevo, ...c }); if (ed.imitarCercano && Object.keys(c).some(k => k !== 'alinear')) ed.setImitarCercano(false); }} /></>}
+        <EstiloTextoControles e={ed.estiloNuevo} poner={c => { ed.setEstiloNuevo({ ...ed.estiloNuevo, ...c }); if (ed.imitarCercano && Object.keys(c).some(k => k !== 'alinear' && k !== 'interlinea')) ed.setImitarCercano(false); }} /></>}
     </>;
   }
   return (

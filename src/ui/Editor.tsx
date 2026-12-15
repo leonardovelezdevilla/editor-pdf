@@ -396,7 +396,10 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     }
     if (callado) { setBusqueda(b => (b?.q === q ? { q, lista, i: Math.min(b.i, Math.max(0, lista.length - 1)) } : b)); return; }
     setBusqueda({ q, lista, i: 0 });
-    if (lista.length) irAPagina(doc.paginas.findIndex(p => p.id === lista[0].pagina)); else avisar(`No se encontró «${q}».`, 'info');
+    if (lista.length) {
+      irAPagina(doc.paginas.findIndex(p => p.id === lista[0].pagina));
+      setTimeout(() => document.querySelector('.resultado.actual')?.scrollIntoView({ block: 'center', behavior: suave() }), 60); // puede estar al pie de la página
+    } else avisar(`No se encontró «${q}».`, 'info');
   }, [avisar, doc.objetos, doc.paginas, doc.quitar, irAPagina]);
   const buscarRef = useRef(buscar); buscarRef.current = buscar;
   useEffect(() => { // lo editado cambia los resultados: se buscan otra vez, sin mover la página

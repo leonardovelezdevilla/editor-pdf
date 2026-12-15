@@ -41,6 +41,16 @@ const quitaImagen = (im: Rect, z: Quitar) => z.que === 'imagen'
   ? Math.abs(im.x - z.x) < 1.5 && Math.abs(im.y - z.y) < 1.5 && Math.abs(im.w - z.w) < 2.5 && Math.abs(im.h - z.h) < 2.5
   : z.que === 'todo' && solapa(im, z) > 0.5 && z.w * z.h >= im.w * im.h * 0.5;
 /* Color del texto original: se mira la tinta en el render de la página (funciona aunque el motor avanzado no cargue). */
+/* El color del texto se mide en una copia nítida de la página: en la que se ve, con zoom bajo, las letras salen desteñidas. */
+const medidas = new Map<string, Promise<HTMLCanvasElement | null>>();
+export function lienzoDe(p: Pagina): Promise<HTMLCanvasElement | null> {
+  if (p.origen.tipo !== 'pdf') return Promise.resolve(null);
+  const o = p.origen, k = `${o.archivo}:${o.indice}`; let m = medidas.get(k); if (m) return m;
+  const c = document.createElement('canvas');
+  m = paginaPdf(o.archivo, o.indice).then(pg => renderizar(pg, c, Math.min(2, 4000 / Math.max(p.ancho, p.alto))).promise).then(() => c, () => null);
+  medidas.set(k, m); if (medidas.size > 3) medidas.delete(medidas.keys().next().value!);
+  return m;
+}
 export const colorDe = (lienzo: HTMLCanvasElement | null, ancho: number, r: Rect) => tintaYFondo(lienzo, ancho, r)[0];
 export const fondoDe = (lienzo: HTMLCanvasElement | null, ancho: number, r: Rect) => tintaYFondo(lienzo, ancho, r)[1];
 function tintaYFondo(lienzo: HTMLCanvasElement | null, ancho: number, r: Rect): [string, string] {
@@ -63,7 +73,7 @@ function tintaYFondo(lienzo: HTMLCanvasElement | null, ancho: number, r: Rect): 
   const px: [number, number, number, number][] = [];
   for (let i = 0; i < datos.length; i += 4) { const d = Math.abs(datos[i] - fr) + Math.abs(datos[i + 1] - fg) + Math.abs(datos[i + 2] - fb); if (d > 60) px.push([d, datos[i], datos[i + 1], datos[i + 2]]); }
   if (!px.length) return ['#000000', papel];
-  px.sort((a, b) => b[0] - a[0]); const top = px.slice(0, Math.max(1, Math.ceil(px.length * 0.2)));
+  px.sort((a, b) => b[0] - a[0]); const top = px.slice(0, Math.max(1, Math.ceil(px.length * 0.1)));
   const m = [1, 2, 3].map(j => Math.round(top.reduce((s, p) => s + p[j], 0) / top.length));
   const croma = Math.max(...m) - Math.min(...m), luz = (m[0] * 3 + m[1] * 6 + m[2]) / 10;
   if (luz < 100 && croma < 60) return ['#000000', papel]; // negro con suavizado
@@ -123,6 +133,12 @@ const nombreObj = (o: Obj) => ('texto' in o && o.texto ? `${NOMBRE_OBJ[o.tipo]}:
 /* Dónde poner el cursor al abrir el siguiente texto. */
 let alAbrir: { cx: number; cy: number } | { texto: string } | null = null;
 /* Marcas, marcas de agua y formas huecas: dejan elegir el texto que tienen debajo; un clic simple las elige. */
+/* Al terminar de escribir con Esc, el foco sigue en ese texto: con el teclado no hay que empezar de nuevo. */
+let ultimoBloque = '';
+const volverA = (id: string, original?: boolean) => setTimeout(() => {
+  if (document.activeElement && document.activeElement !== document.body) return;
+  (document.querySelector<HTMLElement>(`.lienzo [data-obj="${id}"]`) ?? (original ? document.querySelector<HTMLElement>(`.lienzo [data-bloque="${ultimoBloque}"]`) : null))?.focus({ preventScroll: true });
+}, 60);
 const dejaPasar = (o: Obj) => o.tipo === 'marca' || (o.tipo === 'texto' && o.serie === 'marca') || (o.tipo === 'forma' && !o.relleno);
 export const ObjetoVista = memo(function ObjetoVista({ o, zoom, sel, asas = true, editando, alTerminar, alEnfocar }: { o: Obj; zoom: number; sel: boolean; asas?: boolean; alEnfocar?: (id: string) => void; editando: boolean; alTerminar: (o: ObjTexto, texto: string) => void }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -157,7 +173,7 @@ export const ObjetoVista = memo(function ObjetoVista({ o, zoom, sel, asas = true
             onBlur={e => terminar((e.currentTarget as HTMLDivElement).innerText)}
             onPaste={e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); }}
             onDrop={e => e.preventDefault()}
-            onKeyDown={e => { if (e.key === 'Escape') (e.currentTarget as HTMLDivElement).blur(); if (EDITABLE === true && e.key === 'Enter') { e.preventDefault(); document.execCommand('insertLineBreak'); } if (!e.ctrlKey && !e.metaKey) e.stopPropagation(); }} />
+            onKeyDown={e => { if (e.key === 'Escape') { (e.currentTarget as HTMLDivElement).blur(); volverA(o.id, o.deOriginal); } if (EDITABLE === true && e.key === 'Enter') { e.preventDefault(); document.execCommand('insertLineBreak'); } if (!e.ctrlKey && !e.metaKey) e.stopPropagation(); }} />
         : <div className="texto-fijo" style={css}>{o.texto || ' '}</div>;
       break;
     }
@@ -275,7 +291,9 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
     return { x: (lx + ancho / 2) / zoom, y: (ly + alto / 2) / zoom };
   }
 
-  const lienzo = () => marco.current?.querySelector('canvas.fondo-canvas') as HTMLCanvasElement | null;
+  const medida = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => { medida.current = null; if (!visible || !necesitaBloques) return; let vivo = true; lienzoDe(p).then(c => { if (vivo) medida.current = c; }); return () => { vivo = false; }; }, [visible, necesitaBloques, p.origen]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lienzo = () => medida.current ?? marco.current?.querySelector('canvas.fondo-canvas') as HTMLCanvasElement | null;
   const estiloDeBloque = (b: BloqueTexto): EstiloTexto => ({ ...b.estilo, color: colorDe(lienzo(), p.ancho, b.lineas[0] ?? b) });
   /* Texto original más cercano a un punto (para imitar su estilo). */
   function bloqueCercano(pt: { x: number; y: number }): BloqueTexto | null {
@@ -296,8 +314,10 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
   }
 
   function convertirBloque(b: BloqueTexto) {
+    ultimoBloque = b.id;
     const { o, zonas: zonasB, colocar } = objetoDeBloque(b, p.id, estiloDeBloque(b), b.texto, b.oculto ? fondoDe(lienzo(), p.ancho, b) : undefined);
-    cargarFuente(o.estilo.fuente).then(() => despachar({ t: 'cambiar', id: o.id, cambios: colocar({ ...o }), ajuste: true }));
+    const listo = !!medida.current;
+    Promise.all([cargarFuente(o.estilo.fuente), lienzoDe(p)]).then(([, c]) => despachar({ t: 'cambiar', id: o.id, cambios: { ...colocar({ ...o }), ...(listo || !c ? {} : { estilo: { ...o.estilo, color: colorDe(c, p.ancho, b.lineas[0] ?? b) } }) }, ajuste: true }));
     despachar({ t: 'agregar', objs: [o], quitar: zonasB, provisional: true });
     ed.seleccionar([o.id]); ed.setEditando(o.id);
     if (b.mixto) ed.avisar('Este párrafo mezcla letras (negrita, cursiva…). Si lo cambias, quedará con una sola. Para cambiar una palabra sin perderlas, usa «Buscar y reemplazar» en Más.', 'info');
@@ -347,7 +367,7 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
     const h = herramienta;
     if (h === 'texto') {
       const cerca = ed.imitarCercano ? bloqueCercano(pt) : null;
-      const est = cerca ? { ...ed.estiloNuevo, ...estiloDeBloque(cerca), alinear: ed.estiloNuevo.alinear } : ed.estiloNuevo;
+      const est = cerca ? { ...ed.estiloNuevo, ...estiloDeBloque(cerca), alinear: ed.estiloNuevo.alinear, interlinea: ed.estiloNuevo.interlinea } : ed.estiloNuevo;
       if (cerca) cargarFuente(est.fuente);
       const libre = [p.ancho - pt.x, pt.y, pt.x, p.alto - pt.y][(p.giro / 90) % 4]; // espacio hacia la derecha, tal como se ve
       const w = Math.max(80, Math.min(260, libre - 8)), x = p.giro ? pt.x : Math.max(4, Math.min(pt.x, p.ancho - w - 4));

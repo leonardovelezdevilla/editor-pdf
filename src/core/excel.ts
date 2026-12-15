@@ -2,6 +2,8 @@
 import { Util } from 'pdfjs-dist';
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 import { aMarco, paginaPdf } from './pdf';
+import { claveCampo, interlinea } from './exportar';
+import { camposDe } from '../ui/Formulario';
 import { crearZip } from './zip';
 import type { Documento } from './tipos';
 
@@ -10,19 +12,25 @@ type Fila = { y: number; celdas: Celda[] };
 
 /* Lo que se edita en el editor también cuenta: se lee el texto de la página menos lo quitado, más lo añadido. */
 async function filasDe(d: Documento, i: number): Promise<Fila[]> {
-  const p = d.paginas[i], trozos: (Celda & { y: number; tam: number })[] = [];
+  const p = d.paginas[i], trozos: (Celda & { y: number; tam: number })[] = []; let giro = 0;
   if (p.origen.tipo === 'pdf') {
     const pg = await paginaPdf(p.origen.archivo, p.origen.indice), v = pg.getViewport({ scale: 1 }), zonas = d.quitar.filter(z => z.pagina === p.id && z.que !== 'imagen');
     const its = (await pg.getTextContent()).items.filter((x): x is TextItem => 'str' in x && !!x.str.trim()).map(x => { const m = Util.transform(v.transform, x.transform); return { x, m, ang: Math.round(Math.atan2(m[1], m[0]) * 180 / Math.PI) }; });
     // Solo la dirección principal del texto: los sellos o marcas de agua en diagonal no son parte de la tabla.
-    const cuenta = new Map<number, number>(); its.forEach(q => cuenta.set(q.ang, (cuenta.get(q.ang) ?? 0) + q.x.str.length)); const ang = [...cuenta].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
+    const cuenta = new Map<number, number>(); its.forEach(q => cuenta.set(q.ang, (cuenta.get(q.ang) ?? 0) + q.x.str.length)); const ang = [...cuenta].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0; giro = ang;
     for (const q of its) {
       if (q.ang !== ang) continue; const tam = Math.hypot(q.m[2], q.m[3]), ancho = q.x.width * v.userUnit, t = ang * Math.PI / 180, cx = q.m[4] + Math.cos(t) * ancho / 2 + q.m[2] * 0.3, cy = q.m[5] + Math.sin(t) * ancho / 2 + q.m[3] * 0.3;
       if (zonas.some(z => cx > z.x && cx < z.x + z.w && cy > z.y && cy < z.y + z.h)) continue;
       const [u, b] = aMarco(q.m[4], q.m[5], ang); trozos.push({ x: u, x2: u + ancho, y: b, tam, t: q.x.str });
     }
   }
-  for (const o of d.objetos) if (o.pagina === p.id && o.tipo === 'texto' && !o.angulo && o.serie !== 'marca' && o.texto.trim()) o.texto.split('\n').forEach((t, k) => t.trim() && trozos.push({ x: o.x, x2: o.x + Math.min(o.w, t.length * o.estilo.tam * 0.5), y: o.y + o.estilo.tam * (0.95 + 1.2 * k), tam: o.estilo.tam, t }));
+  // Lo escrito en los campos de un formulario también es parte de la página.
+  for (const c of await camposDe(p)) {
+    const v = (p.origen.tipo === 'pdf' ? d.formulario[claveCampo(p.origen.archivo, c.nombre)] : undefined) ?? d.formulario[c.nombre] ?? c.valorInicial, marcado = c.tipo === 'casilla' ? !!v : v === c.exportar;
+    const t = c.tipo === 'casilla' || c.tipo === 'radio' ? (marcado ? 'X' : '') : c.tipo === 'lista' ? c.opciones?.find(o => o.v === v)?.t ?? String(v) : String(v), tam = c.tam || Math.min(12, c.h * 0.7); if (!t.trim()) continue;
+    const [u, b] = aMarco(c.x + c.w / 2, c.y + c.h / 2, giro), ancho = giro % 180 ? c.h : c.w; trozos.push({ x: u - ancho / 2 + 2, x2: u + ancho / 2, y: b + (c.multilinea ? tam - (giro % 180 ? c.w : c.h) / 2 : tam * 0.35), tam, t: t.replace(/\s*\n\s*/g, ' ') });
+  }
+  for (const o of d.objetos) if (o.pagina === p.id && o.tipo === 'texto' && ((o.angulo ?? 0) - giro) % 360 === 0 && o.serie !== 'marca' && o.texto.trim()) { const [u, v] = aMarco(o.x + o.w / 2, o.y + o.h / 2, giro), x = u - o.w / 2, y = v - o.h / 2; o.texto.split('\n').forEach((t, k) => t.trim() && trozos.push({ x, x2: x + Math.min(o.w, t.length * o.estilo.tam * 0.5), y: y + o.estilo.tam * (0.95 + (interlinea(o.estilo) - 1.2) / 2 + interlinea(o.estilo) * k), tam: o.estilo.tam, t })); }
   trozos.sort((a, b) => a.y - b.y || a.x - b.x);
   const filas: (Fila & { tam: number; trozos: typeof trozos })[] = [];
   for (const t of trozos) { const f = filas.at(-1); if (f && Math.abs(f.y - t.y) < Math.min(f.tam, t.tam) * 0.5) f.trozos.push(t); else filas.push({ y: t.y, tam: t.tam, celdas: [], trozos: [t] }); }

@@ -114,15 +114,17 @@ function armar(id: string, filas: Fila[], angulo: number, oculto: boolean): Bloq
   const tramos = filas.flatMap(f => f.tramos), peso = (e: EstiloTexto) => tramos.reduce((s, t) => s + (mismaLetra(t.estilo, e) ? t.texto.length : 0), 0);
   const e = tramos.reduce((a, t) => (peso(t.estilo) > peso(a) ? t.estilo : a), tramos[0].estilo);
   const varia = (xs: number[]) => Math.max(...xs) - Math.min(...xs), izq = varia(ms.map(m => m.x)), der = varia(ms.map(m => m.x + m.w)), cen = varia(ms.map(m => m.x + m.w / 2));
-  const alinear = filas.length === 1 ? (filas[0].centrada ? 'center' : 'left') : izq > 3 && cen < 1.5 ? 'center' : izq > 3 && der < 1.5 ? 'right' : 'left';
+  const alinear = filas.length === 1 ? (filas[0].centrada ? 'center' : 'left') : izq > 3 && cen < 1.5 ? 'center' : izq > 3 && der < 1.5 ? 'right' : filas.length > 2 && varia(ms.slice(0, -1).map(m => m.x + m.w)) < 1.5 && ms[ms.length - 1].x + ms[ms.length - 1].w < u + w + 0.5 ? 'justify' : 'left';
+  // Distancia entre líneas del original, si es regular.
+  const bases = ms.map(m => m.y + m.h * 0.85 / 1.15), saltos = bases.slice(1).map((b, i) => b - bases[i]), salto = saltos.length && varia(saltos) < e.tam * 0.2 ? Math.round((bases[bases.length - 1] - bases[0]) / saltos.length / e.tam * 1000) / 1000 : 0;
   // Si la primera palabra de la línea siguiente cabía en esta, el salto era a propósito (direcciones, listas). En cajas estrechas, siempre.
   let texto = filas[0].texto;
   for (let i = 1; i < filas.length; i++) {
-    const a = ms[i - 1], t = filas[i].texto, palabra = ms[i].w * (t.split(' ')[0].length / Math.max(1, t.length)), libre = alinear === 'left' ? u + w - a.x - a.w : w - a.w;
+    const a = ms[i - 1], t = filas[i].texto, palabra = ms[i].w * (t.split(' ')[0].length / Math.max(1, t.length)), libre = alinear === 'left' || alinear === 'justify' ? u + w - a.x - a.w : w - a.w;
     if (/\p{L}-$/u.test(texto) && /^\p{Ll}/u.test(t)) texto = texto.slice(0, -1) + t; // palabra cortada con guion
-    else texto += (w < e.tam * 11 || palabra + e.tam * 0.3 < libre ? '\n' : ' ') + t;
+    else texto += ((w < e.tam * 11 && alinear !== 'justify') || palabra + e.tam * 0.3 < libre ? '\n' : ' ') + t;
   }
-  return { id, oculto, ...aVista({ x: u, y: vv, w, h }, angulo), angulo, marco: { u, v: vv, w, h }, texto, filas, lineas: ms.map(m => aVista(m, angulo)), estilo: { ...e, alinear }, mixto: tramos.some(t => !mismaLetra(t.estilo, e)) };
+  return { id, oculto, ...aVista({ x: u, y: vv, w, h }, angulo), angulo, marco: { u, v: vv, w, h }, texto, filas, lineas: ms.map(m => aVista(m, angulo)), estilo: { ...e, alinear, ...(salto > 0.7 ? { interlinea: salto } : {}) }, mixto: tramos.some(t => !mismaLetra(t.estilo, e)) };
 }
 
 /** Parte de un párrafo (un tramo o una fila) como si fuera un párrafo propio. */

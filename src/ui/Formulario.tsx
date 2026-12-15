@@ -8,7 +8,7 @@ import { useEditorVivo } from './Editor';
 interface Campo { id: string; nombre: string; tipo: 'texto' | 'casilla' | 'radio' | 'lista'; x: number; y: number; w: number; h: number; valorInicial: string | boolean; exportar?: string; opciones?: { v: string; t: string }[]; multilinea?: boolean; soloLectura?: boolean; tam: number; max?: number; ayuda?: string }
 
 const cache = new Map<string, Promise<Campo[]>>();
-function camposDe(p: Pagina): Promise<Campo[]> {
+export function camposDe(p: Pagina): Promise<Campo[]> {
   if (p.origen.tipo !== 'pdf') return Promise.resolve([]);
   const o = p.origen, k = `${o.archivo}:${o.indice}`;
   if (!cache.has(k)) cache.set(k, paginaPdf(o.archivo, o.indice).then(async pg => {

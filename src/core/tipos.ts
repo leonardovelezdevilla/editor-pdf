@@ -13,7 +13,9 @@ export interface EstiloTexto {
   color: string;
   negrita: boolean;
   cursiva: boolean;
-  alinear: 'left' | 'center' | 'right';
+  alinear: 'left' | 'center' | 'right' | 'justify';
+  /** Distancia entre líneas, en veces el tamaño de la letra (1.2 si no se indica). */
+  interlinea?: number;
   /** Nombre de la fuente original que se imita (solo informativo). */
   original?: string;
 }

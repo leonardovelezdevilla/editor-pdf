@@ -45,6 +45,12 @@ export function Organizar() {
     const i = Math.max(0, Math.min(sinEsta.length, a));
     poner([...sinEsta.slice(0, i), p, ...sinEsta.slice(i)]);
   };
+  /* Suelta las páginas delante de la que ocupa el lugar «a» (o al final). */
+  const soltar = (id: string, a: number) => {
+    const ids = sel.includes(id) ? sel : [id], van = doc.paginas.filter(p => ids.includes(p.id)), quedan = doc.paginas.filter(p => !ids.includes(p.id)), i = doc.paginas.slice(0, a).filter(p => !ids.includes(p.id)).length;
+    const nuevas = [...quedan.slice(0, i), ...van, ...quedan.slice(i)]; if (nuevas.some((p, k) => p !== doc.paginas[k])) poner(nuevas);
+  };
+  const seMueve = (id: string) => arrastrando !== null && (arrastrando === id || (sel.includes(arrastrando) && sel.includes(id)));
   const alternar = (id: string, e: React.MouseEvent | React.ChangeEvent) => {
     const shift = 'shiftKey' in e && (e as React.MouseEvent).shiftKey;
     if (shift && sel.length) {
@@ -77,16 +83,16 @@ export function Organizar() {
         <button className="btn" onClick={() => setSel(sel.length === doc.paginas.length ? [] : doc.paginas.map(p => p.id))}>{sel.length === doc.paginas.length ? 'Quitar selección' : 'Seleccionar todas'}</button>
         <button className="btn btn-primario" onClick={() => ed.setVista('documento')}><Icono n="check" />Listo</button>
       </div>
-      <p className="org-ayuda">Arrastra las páginas para cambiar el orden. Haz clic para seleccionar (Mayús para varias seguidas).</p>
+      <p className="org-ayuda">Arrastra las páginas para cambiar el orden. Haz clic para seleccionar (Mayús para varias seguidas); las seleccionadas se mueven juntas.</p>
       <ol className="rejilla">
         {doc.paginas.map((p, i) => (
-          <li key={p.id} className={`tarjeta${sel.includes(p.id) ? ' sel' : ''}${destino === i && arrastrando !== p.id ? ' destino' : ''}${arrastrando === p.id ? ' moviendo' : ''}`}
+          <li key={p.id} className={`tarjeta${sel.includes(p.id) ? ' sel' : ''}${destino === i && !seMueve(p.id) ? ' destino' : ''}${destino === i + 1 && i === doc.paginas.length - 1 && !seMueve(p.id) ? ' destino-fin' : ''}${seMueve(p.id) ? ' moviendo' : ''}`}
             draggable onDragStart={e => { setArrastrando(p.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); }}
-            onDragOver={e => { if (!arrastrando) return; e.preventDefault(); setDestino(i); }}
+            onDragOver={e => { if (!arrastrando) return; e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(), de = doc.paginas.findIndex(x => x.id === arrastrando); setDestino((e.clientX - r.left) / r.width > (de < i ? 0.35 : 0.65) ? i + 1 : i); }}
             onDragEnd={() => { setArrastrando(null); setDestino(null); }}
-            onDrop={e => { e.preventDefault(); e.stopPropagation(); if (arrastrando) mover(arrastrando, i); setArrastrando(null); setDestino(null); }}>
+            onDrop={e => { e.preventDefault(); e.stopPropagation(); if (arrastrando) soltar(arrastrando, destino ?? i); setArrastrando(null); setDestino(null); }}>
             <button className="tarjeta-hoja" aria-pressed={sel.includes(p.id)} aria-label={`Página ${i + 1}${sel.includes(p.id) ? ', seleccionada' : ''}`} onClick={e => alternar(p.id, e)} onDoubleClick={() => ed.irAPagina(i)}>
-              <Miniatura p={p} ancho={150} objetos={objsDe(p.id)} zonas={zonasDe(p.id)} />
+              <Miniatura p={p} ancho={p.giro % 180 ? 150 * p.ancho / p.alto : 150} objetos={objsDe(p.id)} zonas={zonasDe(p.id)} />
               {sel.includes(p.id) && <span className="check"><Icono n="check" peque /></span>}
             </button>
             <span className="num">{i + 1}</span>

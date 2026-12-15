@@ -4,7 +4,7 @@ import { pesoLegible, useEditor } from './Editor';
 import { Dialogo, ErrorTexto } from './Dialogo';
 import { Icono } from './Icono';
 import { Numero, flechas } from './controles';
-import { bloquesDe, colorDe, fondoDe } from './Pagina';
+import { bloquesDe, colorDe, fondoDe, lienzoDe } from './Pagina';
 import { altoTexto } from './texto';
 import { reemplazarEnBloque } from './bloque';
 import { bloquesVivos } from '../core/bloques';
@@ -175,11 +175,6 @@ export function ExcelDialogo() {
 }
 
 /* ---------------- Buscar y reemplazar ---------------- */
-async function lienzoDe(p: Pagina): Promise<HTMLCanvasElement | null> {
-  if (p.origen.tipo !== 'pdf') return null;
-  const c = document.createElement('canvas');
-  try { await renderizar(await paginaPdf(p.origen.archivo, p.origen.indice), c, 1.5).promise; return c; } catch { return null; }
-}
 export function ReemplazarDialogo() {
   const ed = useEditor();
   const [q, setQ] = useState(''), [por, setPor] = useState(''), [exacto, setExacto] = useState(false), [n, setN] = useState<number | null>(null), [parecido, setParecido] = useState(false), [va, setVa] = useState(false);

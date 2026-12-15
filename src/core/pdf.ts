@@ -52,6 +52,13 @@ export async function abrirPdf(bytes: Uint8Array, nombre: string, contrasena?: s
   return { archivo: a, paginas };
 }
 
+/** ¿Lleva una firma digital? (editarlo la invalida) */
+export function tieneFirmaDigital(b: Uint8Array): boolean {
+  const clave = [...'/ByteRange'].map(c => c.charCodeAt(0));
+  for (let i = b.indexOf(47); i >= 0; i = b.indexOf(47, i + 1)) if (clave.every((c, k) => b[i + k] === c)) return true;
+  return false;
+}
+
 export async function paginaPdf(archivoId: string, indice: number): Promise<PDFPageProxy> {
   return archivo(archivoId).pdf.getPage(indice + 1);
 }
@@ -100,7 +107,7 @@ export async function bloquesDeTexto(pagina: PDFPageProxy): Promise<BloqueTexto[
     // Dirección del texto en la vista; se trabaja en el marco del propio texto (girado -ang).
     const ang = Math.round(Math.atan2(m[1], m[0]) * 180 / Math.PI);
     const [u, b] = aMarco(m[4], m[5], ang);
-    const ancho = Math.abs(i.width) * v.scale;
+    const ancho = Math.abs(i.width) * v.scale * v.userUnit;
     return { x: u, base: b, w: ancho, tam, ang, texto: i.str, fuente: i.fontName, familia: estilos[i.fontName]?.fontFamily ?? '' };
   }).filter(f => f.tam > 1);
   frag.sort((a, b) => a.ang - b.ang || a.base - b.base || a.x - b.x);
@@ -161,20 +168,37 @@ function aVista(r: Rect, ang: number): Rect {
   return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
 }
 
-/* Búsqueda: devuelve rectángulos (espacio de vista) de cada coincidencia por página. */
-export async function buscarEnPagina(pagina: PDFPageProxy, consulta: string): Promise<Rect[]> {
-  const q = normalizar(consulta); if (!q) return [];
+/* Búsqueda: cada coincidencia es una lista de rectángulos (espacio de vista), porque una frase puede seguir en la línea de abajo.
+   No distingue mayúsculas, tildes ni ligaduras, y cualquier espacio o salto de línea vale como un espacio. */
+export async function buscarEnPagina(pagina: PDFPageProxy, consulta: string): Promise<Rect[][]> {
+  const q = normalizar(consulta).replace(/\s+/g, ' ').trim(); if (!q) return [];
   const v = pagina.getViewport({ scale: 1 });
-  const contenido = await pagina.getTextContent();
-  const res: Rect[] = [];
-  for (const i of contenido.items as TextItem[]) {
-    if (!('str' in i)) continue;
-    const s = normalizar(i.str); let k = s.indexOf(q);
-    if (k < 0) continue;
-    const m = pdfjs.Util.transform(v.transform, i.transform); const tam = Math.hypot(m[2], m[3]);
-    const porCar = i.str.length ? (i.width * v.scale) / i.str.length : 0;
-    while (k >= 0) { res.push({ x: m[4] + porCar * k, y: m[5] - tam * 0.9, w: porCar * q.length, h: tam * 1.15 }); k = s.indexOf(q, k + 1); }
+  const items = (await pagina.getTextContent()).items.filter((i): i is TextItem => 'str' in i);
+  let texto = ''; const de: [number, number][] = []; // por cada letra de `texto`: fragmento y posición en él
+  const poner = (c: string, i: number, k: number) => { if (c === ' ' && texto.endsWith(' ')) return; texto += c; de.push([i, k]); };
+  items.forEach((it, i) => {
+    const ant = items[i - 1];
+    if (ant && !ant.hasEOL && ant.str && it.str) { // fragmentos pegados («PDF» + «F») o separados por un hueco
+      const [a, b] = [ant.transform, it.transform], tam = Math.hypot(a[2], a[3]) || 1;
+      if (Math.hypot(b[4] - a[4], b[5] - a[5]) - ant.width > tam * 0.18) poner(' ', i, 0);
+    }
+    [...it.str].reduce((k, c) => { for (const n of normalizar(c).replace(/\s+/g, ' ')) poner(n, i, k); return k + c.length; }, 0);
+    if (it.hasEOL) { if (/\p{L}-$/u.test(texto) && !/-/.test(q)) { texto = texto.slice(0, -1); de.pop(); } else poner(' ', i, it.str.length); }
+  });
+  const res: Rect[][] = [];
+  for (let k = texto.indexOf(q); k >= 0; k = texto.indexOf(q, k + q.length)) {
+    const tramos = new Map<number, [number, number]>();
+    for (const [i, c] of de.slice(k, k + q.length)) { const t = tramos.get(i); if (t) { t[0] = Math.min(t[0], c); t[1] = Math.max(t[1], c + 1); } else tramos.set(i, [c, c + 1]); }
+    const rects: Rect[] = [];
+    for (const [i, [c0, c1]] of tramos) {
+      const it = items[i], n = it.str.length; if (!n || !it.str.slice(c0, c1).trim()) continue;
+      const m = pdfjs.Util.transform(v.transform, it.transform), tam = Math.hypot(m[2], m[3]), ang = Math.atan2(m[1], m[0]), paso = it.width * v.userUnit / n;
+      const esq = [[c0 * paso, -tam * 0.9], [c1 * paso, -tam * 0.9], [c0 * paso, tam * 0.25], [c1 * paso, tam * 0.25]].map(([x, y]) => [m[4] + x * Math.cos(ang) - y * Math.sin(ang), m[5] + x * Math.sin(ang) + y * Math.cos(ang)]);
+      const xs = esq.map(e => e[0]), ys = esq.map(e => e[1]), x = Math.min(...xs), y = Math.min(...ys);
+      rects.push({ x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y });
+    }
+    if (rects.length) res.push(rects);
   }
   return res;
 }
-const normalizar = (s: string) => s.toLocaleLowerCase('es').normalize('NFD').replace(/[̀-ͯ]/g, '');
+export const normalizar = (s: string) => s.toLocaleLowerCase('es').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');

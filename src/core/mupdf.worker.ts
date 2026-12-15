@@ -40,6 +40,15 @@ function imagenVista(img: M.Image, m: M.Matrix, w: number, h: number): Uint8Arra
 }
 
 function redactar(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]) {
+  // Cambiar un texto no debe quitar el enlace que tiene encima.
+  const anots = () => { const a = pagina.getObject().get('Annots'), r: number[] = []; if (a.isArray()) for (let i = 0; i < a.length; i++) if (a.get(i).isIndirect()) r.push(a.get(i).asIndirect()); return r; };
+  const sensible = zonas.some(z => z.que === 'todo'), enlaces = sensible ? [] : anots().filter(n => doc.newIndirect(n).get('Subtype').toString() === '/Link');
+  redactarZonas(doc, pagina, zonas);
+  const quedan = new Set(anots()), faltan = enlaces.filter(n => !quedan.has(n)); if (!faltan.length) return;
+  const o = pagina.getObject(); if (!o.get('Annots').isArray()) o.put('Annots', doc.newArray());
+  faltan.forEach(n => o.get('Annots').push(doc.newIndirect(n)));
+}
+function redactarZonas(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]) {
   // Imágenes: primero se quita exactamente la pedida (la zona viene con 0,5 pt de margen por lado).
   zonas = zonas.filter(z => {
     if (z.que !== 'imagen') return true;
@@ -58,12 +67,71 @@ function redactar(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]) {
   }
 }
 
+/* Borra todo lo que toca las zonas: campos (con su valor), comentarios, texto, píxeles y textos alternativos. */
+function borrarSensible(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]) {
+  const toca = (b: M.Rect) => zonas.some(z => b[0] < z.x + z.w && b[2] > z.x && b[1] < z.y + z.h && b[3] > z.y);
+  for (const w of pagina.getWidgets()) {
+    if (!toca(w.getBounds())) continue;
+    let c = w.getObject();
+    for (let n = 0; n < 8 && c.isDictionary(); n++) { const padre = c.get('Parent'); for (const k of ['V', 'DV', 'RV', 'AP', 'MK', 'TU', 'Opt', 'I']) c.delete(k); if (!c.get('T').isNull() || !padre.isDictionary()) break; c = padre; }
+    pagina.deleteAnnotation(w);
+  }
+  for (const a of pagina.getAnnotations()) if (a.getType() !== 'Redact' && toca(a.getBounds())) pagina.deleteAnnotation(a);
+  redactar(doc, pagina, zonas);
+  const obj = pagina.getObject(); obj.delete('Thumb'); obj.delete('PieceInfo');
+  // «ActualText» y «Alt» guardan el mismo texto junto al contenido.
+  const quitarAlt = (d: M.PDFObject) => { if (d.isDictionary()) { d.delete('ActualText'); d.delete('Alt'); d.delete('E'); } };
+  const props = obj.getInheritable('Resources').get('Properties'); if (props.isDictionary()) props.forEach(quitarAlt);
+  const cont = obj.get('Contents'), partes = cont.isArray() ? Array.from({ length: cont.length }, (_, i) => cont.get(i)) : [cont];
+  for (const s of partes) {
+    if (!s.isStream()) continue;
+    const b = s.readStream().asUint8Array(); let t = ''; for (let i = 0; i < b.length; i += 8192) t += String.fromCharCode(...b.subarray(i, i + 8192));
+    const u = t.replace(/\/(ActualText|Alt)\s*(<[0-9A-Fa-f\s]*>|\((?:\\[\s\S]|[^\\()])*\))/g, '');
+    if (u !== t) s.writeStream(Uint8Array.from(u, ch => ch.charCodeAt(0)));
+  }
+}
+
+/* Baja la resolución de las fotos que superan la pedida (puntos por pulgada, según el tamaño al que se ven) y las pasa a JPEG.
+   No toca máscaras, transparencias por color ni escaneos en blanco y negro, que ya son ligeros. */
+function reducirImagenes(doc: M.PDFDocument, ppp: number) {
+  const visto = new Map<string, [number, number]>(); // «ancho×alto» en píxeles → mayor tamaño al que se muestra, en puntos
+  for (let i = 0; i < doc.countPages(); i++) {
+    const pag = doc.loadPage(i);
+    const dev = new mupdf.Device({ fillImage(img, m) {
+      const k = `${img.getWidth()}x${img.getHeight()}`, v = visto.get(k) ?? [0, 0];
+      visto.set(k, [Math.max(v[0], Math.hypot(m[0], m[1])), Math.max(v[1], Math.hypot(m[2], m[3]))]);
+    } });
+    try { pag.run(dev, mupdf.Matrix.identity); } catch { /* página dañada: sus fotos se quedan como están */ }
+    dev.close(); dev.destroy(); pag.destroy();
+  }
+  for (let n = 1; n < doc.countObjects(); n++) {
+    try {
+      const o = doc.newIndirect(n);
+      if (!o.isStream() || o.get('Subtype').toString() !== '/Image' || o.get('ImageMask').toString() === 'true' || o.get('Mask').isArray()) continue;
+      if (o.get('BitsPerComponent').isNumber() && o.get('BitsPerComponent').asNumber() === 1) continue;
+      const filtro = o.get('Filter').toString(); if (/CCITT|JBIG2/.test(filtro)) continue;
+      const W = o.get('Width').asNumber(), H = o.get('Height').asNumber(), v = visto.get(`${W}x${H}`); if (!v) continue;
+      const k = Math.min(1, Math.max(v[0] / 72 * ppp / W, v[1] / 72 * ppp / H)), w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k));
+      const img = doc.loadImage(o), gris = !!img.getColorSpace()?.isGray();
+      const px = new mupdf.Pixmap(gris ? mupdf.ColorSpace.DeviceGray : mupdf.ColorSpace.DeviceRGB, [0, 0, w, h], false); px.clear(255);
+      const dev = new mupdf.DrawDevice(mupdf.Matrix.identity, px); dev.fillImage(img, [w, 0, 0, h, 0, 0], 1); dev.close(); dev.destroy();
+      const jpg = px.asJPEG(ppp > 120 ? 75 : 65, false); px.destroy(); img.destroy();
+      if (jpg.length > o.readRawStream().getLength() * 0.9) continue; // sin ganancia clara: se deja la original
+      o.put('Width', w); o.put('Height', h); o.put('BitsPerComponent', 8); o.put('ColorSpace', doc.newName(gris ? 'DeviceGray' : 'DeviceRGB'));
+      for (const k of ['DecodeParms', 'Decode', 'Intent']) o.delete(k);
+      o.writeRawStream(jpg); o.put('Filter', doc.newName('DCTDecode'));
+    } catch { /* imagen que no se puede leer: se deja como está */ }
+  }
+}
+
 type Pedido =
   | { op: 'cargar'; id: string; bytes: Uint8Array }
   | { op: 'imagenes'; id: string; indice: number }
   | { op: 'previa'; id: string; indice: number; zonas: Zona[]; escala: number }
   | { op: 'redactar'; id: string; zonas: Record<number, Zona[]> }
-  | { op: 'comprimir'; bytes: Uint8Array }
+  | { op: 'borrar'; bytes: Uint8Array; zonas: Record<number, Zona[]> }
+  | { op: 'comprimir'; bytes: Uint8Array; ppp: number }
+  | { op: 'aplanar'; bytes: Uint8Array; anotaciones: boolean; campos: boolean }
   | { op: 'cifrar'; bytes: Uint8Array; usuario: string; propietario: string }
   | { op: 'descifrar'; bytes: Uint8Array; clave: string };
 
@@ -96,9 +164,23 @@ function atender(p: Pedido): unknown {
       const out = doc.saveToBuffer('garbage=compact,compress=yes').asUint8Array().slice(); doc.destroy();
       return out;
     }
+    case 'borrar': {
+      const doc = mupdf.Document.openDocument(p.bytes, 'application/pdf').asPDF()!;
+      for (const [i, zs] of Object.entries(p.zonas)) { const pag = doc.loadPage(+i) as M.PDFPage; borrarSensible(doc, pag, zs); pag.destroy(); }
+      const raiz = doc.getTrailer().get('Root'); raiz.delete('StructTreeRoot'); raiz.delete('MarkInfo'); // la estructura de accesibilidad repite el texto
+      const out = doc.saveToBuffer('garbage=compact,compress=yes').asUint8Array().slice(); doc.destroy();
+      return out;
+    }
     case 'comprimir': {
       const doc = mupdf.Document.openDocument(p.bytes, 'application/pdf').asPDF()!;
+      if (p.ppp) reducirImagenes(doc, p.ppp);
       const out = doc.saveToBuffer('garbage=deduplicate,compress=yes,compress-images=yes,compress-fonts=yes,clean=yes,sanitize=yes').asUint8Array().slice(); doc.destroy();
+      return out;
+    }
+    case 'aplanar': {
+      const doc = mupdf.Document.openDocument(p.bytes, 'application/pdf').asPDF()!;
+      doc.bake(p.anotaciones, p.campos);
+      const out = doc.saveToBuffer('garbage=compact,compress=yes').asUint8Array().slice(); doc.destroy();
       return out;
     }
     case 'cifrar': {

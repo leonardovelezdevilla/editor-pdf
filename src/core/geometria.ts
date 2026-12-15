@@ -38,6 +38,12 @@ export function enderezar<T extends Obj>(o: T, giro: number, ax = 0.5, ay = 0.5)
   const angulo = (360 - giro) % 360, px = (ax - 0.5) * o.w, py = (ay - 0.5) * o.h, [a, b] = rotar(px, py, angulo);
   return { ...o, angulo, x: o.x + px - a, y: o.y + py - b };
 }
+/** Un objeto colocado sobre la página tal como se ve (ya girada) pasa a coordenadas de la página, derecho para quien mira. */
+export function desdeVista<T extends Obj>(o: T, p: Pagina): T {
+  if (!p.giro) return o;
+  const [W, H] = p.giro % 180 ? [p.alto, p.ancho] : [p.ancho, p.alto], [a, b] = rotar(o.x + o.w / 2 - W / 2, o.y + o.h / 2 - H / 2, -p.giro);
+  return { ...o, x: a + p.ancho / 2 - o.w / 2, y: b + p.alto / 2 - o.h / 2, angulo: angulo360((o.angulo ?? 0) - p.giro) };
+}
 /** Lo mete entero en la página (si cabe). */
 export function dentroDe<T extends Obj>(o: T, p: Pagina): T {
   const c = cajaDe(o), dx = Math.max(0, Math.min(c.x, p.ancho - c.w)) - c.x, dy = Math.max(0, Math.min(c.y, p.alto - c.h)) - c.y;

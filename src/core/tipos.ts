@@ -23,7 +23,7 @@ interface ObjBase extends Rect { id: string; pagina: string; angulo?: number }
 /** Parte visible de una imagen recortada, en fracciones (0 a 1) de la imagen completa. */
 export type Corte = Rect;
 
-export interface ObjTexto extends ObjBase { tipo: 'texto'; texto: string; estilo: EstiloTexto; deOriginal?: boolean; opacidad?: number }
+export interface ObjTexto extends ObjBase { tipo: 'texto'; texto: string; estilo: EstiloTexto; deOriginal?: boolean; opacidad?: number; serie?: 'numeracion' | 'marca' }
 export interface ObjImagen extends ObjBase { tipo: 'imagen'; recurso: string; deOriginal?: boolean; corte?: Corte }
 /* trazos relativos a (x,y) medidos sobre una caja w0×h0; se estiran a w×h al redimensionar */
 export interface ObjTinta extends ObjBase { tipo: 'tinta'; trazos: number[][]; w0: number; h0: number; color: string; grosor: number }

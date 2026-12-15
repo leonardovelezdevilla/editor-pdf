@@ -1,5 +1,6 @@
-import { useEffect } from 'react';
-import { EditorProvider, useEditor } from './ui/Editor';
+import { useEffect, useRef } from 'react';
+import { EditorProvider, useEditor, type Aviso } from './ui/Editor';
+import { BarraTexto } from './ui/TextoOriginal';
 import { Cabecera, Riel, Miniaturas, Propiedades, Lienzo, ajustarAncho } from './ui/Paneles';
 import { Organizar } from './ui/Organizar';
 import { Dialogos } from './ui/Dialogos';
@@ -17,9 +18,15 @@ function Atajos() {
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      const escribiendo = t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
+      if (e.defaultPrevented) return;
+      const deslizador = t instanceof HTMLInputElement && /^(range|checkbox|radio|color)$/.test(t.type); // no se escribe en ellos: deshacer y Supr siguen valiendo
+      const escribiendo = t.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !deslizador);
+      const enBoton = !!t.closest('button, a, [role="option"]');
       const ctrl = e.ctrlKey || e.metaKey; const k = e.key.toLowerCase();
-      if (document.querySelector('dialog[open]')) return;
+      if (document.querySelector('dialog[open]')) { if (ctrl && (k === 's' || k === 'p' || k === 'o')) e.preventDefault(); return; }
+      if (document.body.classList.contains('arrastrando')) { // en pleno arrastre solo vale cancelarlo
+        e.preventDefault(); if (e.key === 'Escape' || (ctrl && k === 'z')) window.dispatchEvent(new Event('editor-cancelar')); return;
+      }
       if (ctrl && k === 'o') { e.preventDefault(); ed.elegirArchivos(false); return; }
       if (!ed.doc.paginas.length) return;
       if (ctrl && k === 's') { e.preventDefault(); ed.guardarPdf(); return; }
@@ -29,11 +36,11 @@ function Atajos() {
       if (ctrl && k === '0') { e.preventDefault(); ajustarAncho(ed); return; }
       if (escribiendo) return;
       if (ed.recorte) { // recortando: Intro termina; Esc o deshacer lo dejan como estaba
-        if (e.key === 'Enter' && t.tagName !== 'BUTTON') { e.preventDefault(); ed.aplicarRecorte(); return; }
+        if (e.key === 'Enter' && !enBoton) { e.preventDefault(); ed.aplicarRecorte(); return; }
         if (e.key === 'Escape' || (ctrl && k === 'z')) { e.preventDefault(); ed.setRecorte(null); return; }
       }
-      if (ctrl && k === 'z') { e.preventDefault(); ed.despachar({ t: e.shiftKey ? 'rehacer' : 'deshacer' }); ed.seleccionar([]); return; }
-      if (ctrl && k === 'y') { e.preventDefault(); ed.despachar({ t: 'rehacer' }); ed.seleccionar([]); return; }
+      if (ctrl && k === 'z') { e.preventDefault(); ed.despachar({ t: e.shiftKey ? 'rehacer' : 'deshacer' }); return; }
+      if (ctrl && k === 'y') { e.preventDefault(); ed.despachar({ t: 'rehacer' }); return; }
       if (ed.vista !== 'documento') return;
       if (ctrl && k === 'd') { e.preventDefault(); ed.duplicarSeleccion(); return; }
       if (ctrl && k === 'a') { e.preventDefault(); const p = ed.paginaDeTrabajo(); if (p) ed.seleccionar(ed.doc.objetos.filter(o => o.pagina === p.id).map(o => o.id)); return; }
@@ -46,7 +53,10 @@ function Atajos() {
         e.preventDefault(); const r = el.getBoundingClientRect(), o = ed.doc.objetos.find(x => x.id === ed.seleccion[0])!;
         ed.setMenu({ cx: r.left + r.width / 2, cy: r.top + r.height / 2, donde: { pagina: o.pagina, x: o.x + 12, y: o.y + 12 } }); return;
       }
+      if (e.key === 'Enter' && (enBoton || deslizador)) return; // Intro pulsa el botón que tiene el foco
+      if (e.key === 'Enter' && ['texto', 'nota', 'marcar', 'firma'].includes(ed.herramienta)) { e.preventDefault(); window.dispatchEvent(new Event('editor-colocar')); return; }
       if (e.key === 'Enter' && ed.seleccion.length === 1) { const o = ed.doc.objetos.find(x => x.id === ed.seleccion[0]); if (o?.tipo === 'texto') { e.preventDefault(); ed.setEditando(o.id); } return; }
+      if (e.key.startsWith('Arrow') && deslizador) return;
       if (e.key.startsWith('Arrow') && ed.seleccion.length) {
         e.preventDefault(); const paso = e.shiftKey ? 10 : 1;
         const dx = e.key === 'ArrowLeft' ? -paso : e.key === 'ArrowRight' ? paso : 0, dy = e.key === 'ArrowUp' ? -paso : e.key === 'ArrowDown' ? paso : 0;
@@ -77,25 +87,35 @@ function Atajos() {
       if (texto) e.clipboardData?.setData('text/plain', texto);
       if (e.type === 'cut') ed.borrarSeleccion();
     };
+    // Soltar un archivo en cualquier parte lo abre aquí; sin esto, el navegador cambiaría de página.
+    const sobre = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); };
+    const soltar = (e: DragEvent) => { if (e.defaultPrevented || !e.dataTransfer?.files.length) return; e.preventDefault(); if (!document.querySelector('dialog[open]')) ed.abrirArchivos([...e.dataTransfer.files], ed.doc.paginas.length > 0); };
+    window.addEventListener('dragover', sobre); window.addEventListener('drop', soltar);
     // Chrome solo permite copiar sin texto seleccionado si se avisa aquí.
     const antes = (e: Event) => { if (ed.seleccion.length) e.preventDefault(); };
     window.addEventListener('beforecopy', antes); window.addEventListener('beforecut', antes);
     window.addEventListener('copy', copiar); window.addEventListener('cut', copiar);
     window.addEventListener('keydown', f); window.addEventListener('paste', pegar);
-    return () => { window.removeEventListener('beforecopy', antes); window.removeEventListener('beforecut', antes); window.removeEventListener('copy', copiar); window.removeEventListener('cut', copiar); window.removeEventListener('keydown', f); window.removeEventListener('paste', pegar); };
+    return () => { window.removeEventListener('dragover', sobre); window.removeEventListener('drop', soltar); window.removeEventListener('beforecopy', antes); window.removeEventListener('beforecut', antes); window.removeEventListener('copy', copiar); window.removeEventListener('cut', copiar); window.removeEventListener('keydown', f); window.removeEventListener('paste', pegar); };
   }, [ed]);
   return null;
 }
 
 function Avisos() {
   const { avisos, cerrarAviso } = useEditor();
+  return <div className="avisos" role="status" aria-live="polite">{avisos.map(a => <UnAviso key={a.id} a={a} cerrar={cerrarAviso} />)}</div>;
+}
+/* El tiempo no corre mientras se tiene el cursor o el foco encima. */
+function UnAviso({ a, cerrar }: { a: Aviso; cerrar: (id: number) => void }) {
+  const t = useRef<ReturnType<typeof setTimeout>>(undefined), queda = useRef(a.dura), desde = useRef(0);
+  const correr = () => { clearTimeout(t.current); if (!a.dura) return; desde.current = Date.now(); t.current = setTimeout(() => cerrar(a.id), queda.current); };
+  const parar = () => { clearTimeout(t.current); queda.current = Math.max(2000, queda.current - (Date.now() - desde.current)); };
+  useEffect(() => { correr(); return () => clearTimeout(t.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div className="avisos" role="status" aria-live="polite">
-      {avisos.map(a => <div key={a.id} className={`aviso aviso-${a.tipo}`}>
-        <Icono n={a.tipo === 'error' ? 'alerta' : a.tipo === 'info' ? 'info' : 'check'} /><span>{a.texto}</span>
-        {a.accion && <button onClick={() => { a.accion!.fn(); cerrarAviso(a.id); }}>{a.accion.texto}</button>}
-        <button className="cerrar-aviso" aria-label="Cerrar aviso" onClick={() => cerrarAviso(a.id)}><Icono n="cerrar" peque /></button>
-      </div>)}
+    <div className={`aviso aviso-${a.tipo}`} onPointerEnter={parar} onPointerLeave={correr} onFocus={parar} onBlur={correr}>
+      <Icono n={a.tipo === 'error' ? 'alerta' : a.tipo === 'info' ? 'info' : 'check'} /><span>{a.texto}</span>
+      {a.accion && <button onClick={() => { a.accion!.fn(); cerrar(a.id); }}>{a.accion.texto}</button>}
+      <button className="cerrar-aviso" aria-label="Cerrar aviso" onClick={() => cerrar(a.id)}><Icono n="cerrar" peque /></button>
     </div>
   );
 }
@@ -118,7 +138,7 @@ function Interfaz() {
         {ed.vista === 'paginas' && hay ? <Organizar /> : <Lienzo />}
         {hay && ed.vista === 'documento' && <Propiedades />}
       </div>
-      <Avisos /><Ocupado /><Dialogos /><MenuContextual /><Atajos />
+      <Avisos /><Ocupado /><Dialogos /><MenuContextual /><BarraTexto /><Atajos />
     </div>
   );
 }

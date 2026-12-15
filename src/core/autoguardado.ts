@@ -1,5 +1,6 @@
 /* Autoguardado local en IndexedDB: si se cierra la pestaña, el trabajo se puede recuperar.
-   Los PDF e imágenes se guardan una sola vez (por id); en cada cambio solo se reescribe el documento. */
+   Cada documento tiene su propia copia, así dos pestañas no se pisan. Los PDF e imágenes se guardan una sola vez (por id);
+   en cada cambio solo se reescribe el documento. */
 import type { Documento } from './tipos';
 
 interface Binario { id: string; bytes: Uint8Array }
@@ -9,8 +10,11 @@ export interface Copia {
   recursos: (Binario & { mime: string; ancho?: number; alto?: number })[];
   fecha: number;
 }
+export interface ResumenCopia { id: string; nombre: string; paginas: number; fecha: number }
 
-const BD = 'editor-pdf', ALMACEN = 'trabajo', CLAVE = 'actual', BIN = 'bin:';
+const BD = 'editor-pdf', ALMACEN = 'trabajo', COPIA = 'copia:', ANTIGUA = 'actual', BIN = 'bin:', CANDADO = 'editor-pdf-';
+const esCopia = (k: string) => k.startsWith(COPIA) || k === ANTIGUA;
+const clave = (id: string) => (id === ANTIGUA ? ANTIGUA : COPIA + id);
 
 function abrir(): Promise<IDBDatabase> {
   return new Promise((ok, mal) => {
@@ -35,20 +39,46 @@ async function tx<T>(modo: IDBTransactionMode, f: (s: IDBObjectStore, listo: (v:
 let cola: Promise<unknown> = Promise.resolve();
 function enFila<T>(f: () => Promise<T>): Promise<T> { const p = cola.then(f, f); cola = p.catch(() => undefined); return p; }
 
+/* Quita los binarios que ya no usa ninguna copia (de ninguna pestaña). */
+function limpiar(s: IDBObjectStore) {
+  const vivos = new Set<string>(), bins: string[] = [], r = s.openCursor();
+  r.onsuccess = () => {
+    const c = r.result;
+    if (!c) { bins.filter(k => !vivos.has(k)).forEach(k => s.delete(k)); return; }
+    const k = String(c.key);
+    if (esCopia(k)) { const v = c.value as Copia; [...v.archivos, ...v.recursos].forEach(b => vivos.add(BIN + b.id)); } else if (k.startsWith(BIN)) bins.push(k);
+    c.continue();
+  };
+}
+
 /** Devuelve false si no se pudo guardar (sin espacio, navegación privada…). */
-export const guardarCopia = (c: Copia): Promise<boolean> => enFila(() => tx<void>('readwrite', s => {
+export const guardarCopia = (id: string, c: Copia): Promise<boolean> => enFila(() => tx<void>('readwrite', s => {
   const r = s.getAllKeys();
   r.onsuccess = () => {
-    const hay = new Set(r.result.map(String)), binarios = [...c.archivos, ...c.recursos], vivos = new Set(binarios.map(b => BIN + b.id));
-    for (const k of hay) if (k.startsWith(BIN) && !vivos.has(k)) s.delete(k);
-    for (const b of binarios) if (!hay.has(BIN + b.id)) s.put(b.bytes, BIN + b.id);
+    const hay = new Set(r.result.map(String));
+    for (const b of [...c.archivos, ...c.recursos]) if (!hay.has(BIN + b.id)) s.put(b.bytes, BIN + b.id);
     const sinBytes = <B extends Binario>({ bytes: _, ...resto }: B) => resto;
-    s.put({ doc: c.doc, archivos: c.archivos.map(sinBytes), recursos: c.recursos.map(sinBytes), fecha: c.fecha }, CLAVE);
+    s.put({ doc: c.doc, archivos: c.archivos.map(sinBytes), recursos: c.recursos.map(sinBytes), fecha: c.fecha }, clave(id));
   };
 })).then(() => true, () => false);
 
-export const leerCopia = (): Promise<Copia | undefined> => tx<Copia>('readonly', (s, listo) => {
-  const r = s.get(CLAVE);
+/** Copias que no pertenecen a un documento abierto ahora mismo en otra pestaña, de la más reciente a la más antigua. */
+export async function listarCopias(): Promise<ResumenCopia[]> {
+  const todas = await tx<ResumenCopia[]>('readonly', (s, listo) => {
+    const lista: ResumenCopia[] = [], r = s.openCursor(); listo(lista);
+    r.onsuccess = () => {
+      const c = r.result; if (!c) return; const k = String(c.key);
+      if (esCopia(k)) { const v = c.value as Copia; if (v?.doc?.paginas?.length) lista.push({ id: k === ANTIGUA ? ANTIGUA : k.slice(COPIA.length), nombre: v.doc.nombre, paginas: v.doc.paginas.length, fecha: v.fecha }); }
+      c.continue();
+    };
+  }).catch(() => []) ?? [];
+  let abiertas = new Set<string>();
+  try { abiertas = new Set((await navigator.locks.query()).held?.map(l => l.name ?? '')); } catch { /* sin candados: se listan todas */ }
+  return todas.filter(c => !abiertas.has(CANDADO + c.id)).sort((a, b) => b.fecha - a.fecha);
+}
+
+export const leerCopia = (id: string): Promise<Copia | undefined> => tx<Copia>('readonly', (s, listo) => {
+  const r = s.get(clave(id));
   r.onsuccess = () => {
     const c = r.result as Copia | undefined; if (!c) return;
     // Las copias de versiones anteriores llevan los bytes dentro.
@@ -57,4 +87,11 @@ export const leerCopia = (): Promise<Copia | undefined> => tx<Copia>('readonly',
   };
 }).then(c => (c && [...c.archivos, ...c.recursos].every(b => b.bytes) ? c : undefined), () => undefined);
 
-export const borrarCopia = () => enFila(() => tx<void>('readwrite', s => { s.clear(); })).catch(() => undefined);
+export const borrarCopia = (id: string) => enFila(() => tx<void>('readwrite', s => { const r = s.delete(clave(id)); r.onsuccess = () => limpiar(s); })).catch(() => undefined);
+
+/** Marca la copia como «en uso» mientras el documento siga abierto en esta pestaña. Devuelve cómo soltarla. */
+export function ocuparCopia(id: string): () => void {
+  let soltar = () => {};
+  try { navigator.locks?.request(CANDADO + id, () => new Promise<void>(ok => { soltar = ok; })).catch(() => {}); } catch { /* navegador sin candados */ }
+  return () => soltar();
+}

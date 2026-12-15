@@ -14,6 +14,8 @@ const oyentes = new Set<(e: Estado) => void>();
 
 export const estadoMotor = () => estado;
 export function alCambiarMotor(f: (e: Estado) => void) { oyentes.add(f); return () => { oyentes.delete(f); }; }
+/* Tras un fallo se puede volver a intentar (por ejemplo, al recuperar la conexión). */
+function fallar() { worker?.terminate(); worker = null; listo = null; cargados.clear(); poner('fallo'); }
 function poner(e: Estado) { estado = e; oyentes.forEach(f => f(e)); }
 
 export function iniciarMotor(): Promise<boolean> {
@@ -22,16 +24,16 @@ export function iniciarMotor(): Promise<boolean> {
   listo = new Promise<boolean>(res => {
     try {
       worker = new Worker(new URL('./mupdf.worker.ts', import.meta.url), { type: 'module' });
-    } catch { poner('fallo'); res(false); return; }
-    const plazo = setTimeout(() => { poner('fallo'); res(false); }, 60000);
+    } catch { fallar(); res(false); return; }
+    const plazo = setTimeout(() => { fallar(); res(false); }, 60000);
     worker.onmessage = e => {
       const d = e.data;
       if (d.listo) { clearTimeout(plazo); poner('listo'); res(true); return; }
-      if (d.fallo) { clearTimeout(plazo); poner('fallo'); res(false); worker?.terminate(); return; }
+      if (d.fallo) { clearTimeout(plazo); fallar(); res(false); return; }
       const p = pendientes.get(d.n); if (!p) return; pendientes.delete(d.n);
       d.ok ? p.ok(d.r) : p.mal(new Error(d.error));
     };
-    worker.onerror = e => { e.preventDefault(); clearTimeout(plazo); poner('fallo'); res(false); pendientes.forEach(p => p.mal(new Error('Motor no disponible'))); pendientes.clear(); };
+    worker.onerror = e => { e.preventDefault(); clearTimeout(plazo); fallar(); res(false); pendientes.forEach(p => p.mal(new Error('Motor no disponible'))); pendientes.clear(); };
   });
   return listo;
 }
@@ -56,6 +58,9 @@ export async function vistaPrevia(id: string, bytes: Uint8Array, indice: number,
 export async function redactarArchivo(id: string, bytes: Uint8Array, zonas: Record<number, Zona[]>) {
   await asegurar(id, bytes); return pedir<Uint8Array>({ op: 'redactar', id, zonas });
 }
-export const comprimir = (bytes: Uint8Array) => pedir<Uint8Array>({ op: 'comprimir', bytes: bytes.slice() });
+/** ppp: resolución máxima de las fotos; 0 = sin perder calidad. */
+export const comprimir = (bytes: Uint8Array, ppp: number) => pedir<Uint8Array>({ op: 'comprimir', bytes: bytes.slice(), ppp });
+export const borrarZonas = (bytes: Uint8Array, zonas: Record<number, Zona[]>) => pedir<Uint8Array>({ op: 'borrar', bytes: bytes.slice(), zonas });
+export const aplanar = (bytes: Uint8Array, anotaciones: boolean, campos: boolean) => pedir<Uint8Array>({ op: 'aplanar', bytes: bytes.slice(), anotaciones, campos });
 export const cifrar = (bytes: Uint8Array, usuario: string, propietario: string) => pedir<Uint8Array>({ op: 'cifrar', bytes: bytes.slice(), usuario, propietario });
 export const descifrar = (bytes: Uint8Array, clave: string) => pedir<Uint8Array>({ op: 'descifrar', bytes: bytes.slice(), clave });

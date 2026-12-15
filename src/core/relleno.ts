@@ -6,7 +6,7 @@ export type FormatoFecha = 'corta' | 'guiones' | 'larga';
 export interface Relleno { que: QueRelleno; tam: number; color: string; formato: FormatoFecha; texto: string; colorSello: string; conFecha: boolean }
 
 export const RELLENO_INICIAL: Relleno = { que: 'check', tam: 14, color: '#1a1a1a', formato: 'corta', texto: 'APROBADO', colorSello: '#1d7444', conFecha: true };
-export const SELLOS: [string, string][] = [['APROBADO', '#1d7444'], ['RECIBIDO', '#2f4bd1'], ['PAGADO', '#1d7444'], ['REVISADO', '#6a1b9a'], ['RECHAZADO', '#c62828'], ['BORRADOR', '#e65100'], ['COPIA', '#2f4bd1'], ['URGENTE', '#c62828']];
+export const SELLOS: [string, string][] = [['APROBADO', '#1d7444'], ['RECIBIDO', '#2f4bd1'], ['PAGADO', '#1d7444'], ['REVISADO', '#6a1b9a'], ['RECHAZADO', '#c62828'], ['BORRADOR', '#c24100'], ['COPIA', '#2f4bd1'], ['URGENTE', '#c62828']];
 
 export function textoFecha(f: FormatoFecha, d = new Date()): string {
   const dd = String(d.getDate()).padStart(2, '0'), mm = String(d.getMonth() + 1).padStart(2, '0'), a = d.getFullYear();

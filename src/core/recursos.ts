@@ -38,15 +38,20 @@ function orientacionExif(b: Uint8Array): number {
   return 1;
 }
 
+export class ErrorImagen extends Error {}
+const ilegible = (nombre?: string) => new ErrorImagen(`No se pudo abrir ${nombre ? `«${nombre}»` : 'esa imagen'}. Usa una foto JPG o PNG${/\.hei[cf]$/i.test(nombre ?? '') ? ': las HEIC del iPhone hay que guardarlas antes como JPG' : ''}.`);
+
 /* Convierte cualquier imagen que el navegador entienda a PNG o JPEG (lo que acepta pdf-lib). */
 export async function importarImagen(archivo: Blob): Promise<{ id: string; ancho: number; alto: number }> {
-  const bmp = await createImageBitmap(archivo);
+  const bmp = await createImageBitmap(archivo).catch(() => { throw ilegible((archivo as File).name); });
   const { width: ancho, height: alto } = bmp;
   let bytes: Uint8Array, mime: string;
   const original = new Uint8Array(await archivo.arrayBuffer());
-  const girada = archivo.type === 'image/jpeg' && orientacionExif(original) > 1;
-  if ((archivo.type === 'image/png' || archivo.type === 'image/jpeg') && !girada) {
-    bytes = original; mime = archivo.type;
+  // El tipo se mira en el contenido: una foto JPG llamada «.png» se ve bien, pero no se podría guardar en el PDF.
+  const tipo = original[0] === 0x89 && original[1] === 0x50 ? 'image/png' : original[0] === 0xff && original[1] === 0xd8 ? 'image/jpeg' : '';
+  const girada = tipo === 'image/jpeg' && orientacionExif(original) > 1;
+  if (tipo && !girada) {
+    bytes = original; mime = tipo;
   } else {
     // createImageBitmap ya aplica la orientación EXIF: se guarda la imagen tal como se ve.
     const c = new OffscreenCanvas(ancho, alto); c.getContext('2d')!.drawImage(bmp, 0, 0);

@@ -10,19 +10,18 @@ export function Organizar() {
   const ed = useEditor();
   const objsDe = usePorPagina(ed.doc.objetos), zonasDe = usePorPagina(ed.doc.quitar);
   const { doc } = ed;
-  const [sel, setSel] = useState<string[]>([]);
+  const [selTodas, setSel] = useState<string[]>([]);
+  const sel = selTodas.filter(id => doc.paginas.some(p => p.id === id)); // deshacer puede quitar una página elegida
   const [arrastrando, setArrastrando] = useState<string | null>(null);
   const [destino, setDestino] = useState<number | null>(null);
-  const [cada, setCada] = useState(1);
 
   const poner = (paginas: Pagina[], extra: { objetos?: typeof doc.objetos; quitar?: typeof doc.quitar } = {}) => ed.despachar({ t: 'paginas', paginas, ...extra });
-  const objetivo = (id?: string) => (id ? [id] : sel);
 
   const girar = (ids: string[], g: number) => poner(doc.paginas.map(p => (ids.includes(p.id) ? { ...p, giro: (p.giro + g + 360) % 360 } : p)));
   const eliminar = (ids: string[]) => {
     if (ids.length >= doc.paginas.length) { ed.avisar('El documento necesita al menos una página.', 'error'); return; }
     poner(doc.paginas.filter(p => !ids.includes(p.id))); setSel([]);
-    ed.avisar(ids.length > 1 ? `${ids.length} páginas eliminadas` : 'Página eliminada', 'ok', { texto: 'Deshacer', fn: () => ed.despachar({ t: 'deshacer' }) });
+    ed.avisarDeshacer(ids.length > 1 ? `${ids.length} páginas eliminadas` : 'Página eliminada');
   };
   const duplicar = (ids: string[]) => {
     const paginas: Pagina[] = [], objetos = [...doc.objetos], quitar = [...doc.quitar];
@@ -58,14 +57,6 @@ export function Organizar() {
     const ids = doc.paginas.filter(p => sel.includes(p.id)).map(p => p.id);
     ed.guardarPdf({ paginas: ids, nombre: (doc.nombre || 'documento.pdf').replace(/(\.pdf)?$/i, `-paginas.pdf`) });
   };
-  const dividir = async () => {
-    const n = Math.max(1, cada); const total = doc.paginas.length; const base = (doc.nombre || 'documento.pdf').replace(/\.pdf$/i, '');
-    for (let i = 0; i < total; i += n) {
-      const ids = doc.paginas.slice(i, i + n).map(p => p.id);
-      await ed.guardarPdf({ paginas: ids, nombre: `${base}-${i + 1}${n > 1 ? `-${Math.min(total, i + n)}` : ''}.pdf` });
-    }
-  };
-
   return (
     <section className="organizar" aria-label="Organizar páginas"
       onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
@@ -80,8 +71,7 @@ export function Organizar() {
         <button className="btn" disabled={!sel.length} onClick={extraer}><Icono n="descargar" />Extraer</button>
         <button className="btn peligro" disabled={!sel.length} onClick={() => eliminar(sel)}><Icono n="borrar" />Eliminar</button>
         <span className="sep" />
-        <label className="org-dividir">Dividir cada <input type="number" min={1} max={doc.paginas.length} value={cada} onChange={e => setCada(+e.target.value || 1)} aria-label="Número de páginas por archivo" /> pág.</label>
-        <button className="btn" onClick={dividir}><Icono n="tijera" />Dividir</button>
+        <button className="btn" disabled={doc.paginas.length < 2} onClick={() => ed.setDialogo({ tipo: 'dividir' })}><Icono n="tijera" />Dividir…</button>
         <span className="espacio" />
         <button className="btn" onClick={() => setSel(sel.length === doc.paginas.length ? [] : doc.paginas.map(p => p.id))}>{sel.length === doc.paginas.length ? 'Quitar selección' : 'Seleccionar todas'}</button>
         <button className="btn btn-primario" onClick={() => ed.setVista('documento')}><Icono n="check" />Listo</button>
@@ -106,7 +96,7 @@ export function Organizar() {
               <button className="btn btn-icono" aria-label={`Mover página ${i + 1} a la derecha`} title="Mover después" disabled={i === doc.paginas.length - 1} onClick={() => mover(p.id, i + 1)}><Icono n="derechaF" /></button>
             </div>
           </li>))}
-        <li className="tarjeta"><button className="nueva" onClick={() => ed.elegirArchivos(true)}><Icono n="mas" />Añadir páginas<small>PDF o imágenes</small></button></li>
+        <li className="tarjeta"><button className="nueva" onClick={() => ed.elegirArchivos(true)}><Icono n="mas" />Añadir PDF o imágenes</button></li>
       </ol>
     </section>
   );

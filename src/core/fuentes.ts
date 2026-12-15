@@ -75,6 +75,16 @@ export function cargarFuente(id: string): Promise<void> {
   return cargas.get(d.id)!;
 }
 
+/* Letras que no están en las fuentes principales (otros idiomas europeos, griego, cirílico). */
+const OTRAS = import.meta.glob('/node_modules/@fontsource/{arimo,tinos,cousine}/files/*-{latin-ext,cyrillic,greek}-{400,700}-normal.woff', { query: '?url', import: 'default', eager: true }) as Record<string, string>;
+export const ALFABETOS = ['latin', 'latin-ext', 'cyrillic', 'greek'] as const;
+export function bytesRespaldo(id: string, alfabeto: string, negrita: boolean): Promise<Uint8Array> {
+  const d = defFuente(id), f = d.grupo === 'Monoespaciada' ? 'cousine' : d.grupo === 'Con serifa' ? 'tinos' : 'arimo';
+  if (alfabeto === 'latin') return bytesFuente(f, negrita ? '10' : '00');
+  const url = Object.entries(OTRAS).find(([k]) => k.endsWith(`/${f}-${alfabeto}-${negrita ? 700 : 400}-normal.woff`))?.[1];
+  return url ? traerRecurso(url) : Promise.reject(new Error('Fuente no disponible'));
+}
+
 const bytes = new Map<string, Promise<Uint8Array>>();
 /** Bytes de la fuente para incrustarla en el PDF. */
 export function bytesFuente(id: string, v: Variante): Promise<Uint8Array> {

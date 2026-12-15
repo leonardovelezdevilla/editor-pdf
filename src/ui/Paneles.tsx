@@ -10,7 +10,7 @@ import { zonaParaTapar } from '../core/exportar';
 import { ErrorImagen, recurso, importarImagen } from '../core/recursos';
 import { estadoMotor, alCambiarMotor } from '../core/motor';
 import { SELLOS, cambiosSello, textoFecha, type FormatoFecha, type QueRelleno } from '../core/relleno';
-import { ENTERA, alinear, angulo360, conTam, recortada, seGira, type Alineacion } from '../core/geometria';
+import { AVISO_ZONA, ENTERA, alinear, bajoZona, angulo360, conTam, recortada, seGira, type Alineacion } from '../core/geometria';
 import { marcarElegido } from './TextoOriginal';
 import { ListaIndice, useIndice } from './Indice';
 import { usePorPagina } from './porPagina';
@@ -275,7 +275,8 @@ export function Propiedades() {
   else if (sel.length === 1) {
     const o = sel[0];
     switch (o.tipo) {
-      case 'texto': cont = <>
+      case 'texto': if (bajoZona(o, ed.doc.quitar)) { cont = <><h2>Texto</h2><p className="ayuda">{AVISO_ZONA}</p><Acciones /></>; break; }
+        cont = <>
         <h2>Texto</h2>
         {o.deOriginal && <p className="ayuda">Texto del documento. Al guardar, el original se borra y queda este en su lugar.</p>}
         <EstiloTextoControles e={o.estilo} fin={fin} vivo={c => { const estilo = { ...o.estilo, ...c }; vivo(o, { estilo, ...conTam(o, o.w, altoTexto({ ...(o as ObjTexto), estilo })) } as any); }}

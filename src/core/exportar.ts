@@ -463,7 +463,7 @@ export async function exportarDocumento(d: Documento): Promise<Resultado> {
       if (r.parciales) avisos.add('Un dibujo o logotipo quedó cubierto solo en parte, y su trazo completo sigue dentro del archivo. Si también es un dato sensible, marca una zona que lo cubra entero y guarda otra vez.');
     }
     catch { throw new ErrorExportar('Este equipo no puede cargar el motor que borra datos sensibles, así que no se guardó nada: solo quedarían tapados. Quita las zonas marcadas o guarda desde otro equipo.'); }
-    avisos.add('Datos borrados. Revisa también el título del documento y el nombre del archivo: pueden repetir lo que borraste.');
+    avisos.add('Datos borrados. Si se repetían en el índice o en las propiedades del PDF, también se quitaron. Revisa el nombre del archivo y las demás páginas.');
   }
   return { bytes, avisos: [...avisos] };
 }

@@ -41,6 +41,7 @@ function imagenVista(img: M.Image, m: M.Matrix, w: number, h: number): Uint8Arra
 
 function redactar(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]) {
   // Cambiar un texto no debe quitar el enlace que tiene encima.
+  const escritas = pagina.getObject().get('Annots'); if (escritas.isArray()) for (let i = 0; i < escritas.length; i++) if (!escritas.get(i).isIndirect() && escritas.get(i).isDictionary()) escritas.put(i, doc.addObject(escritas.get(i)));
   const anots = () => { const a = pagina.getObject().get('Annots'), r: number[] = []; if (a.isArray()) for (let i = 0; i < a.length; i++) if (a.get(i).isIndirect()) r.push(a.get(i).asIndirect()); return r; };
   const sensible = zonas.some(z => z.que === 'todo'), enlaces = sensible ? [] : anots().filter(n => doc.newIndirect(n).get('Subtype').toString() === '/Link');
   redactarZonas(doc, pagina, zonas);
@@ -67,22 +68,55 @@ function redactarZonas(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]) {
   }
 }
 
+/* Lo que se lee dentro de las zonas, antes de borrarlo: frases y números largos, para buscarlos donde el PDF los repite. */
+const llano = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+function textoEnZonas(pagina: M.PDFPage, zonas: Zona[]): string[] {
+  const r = new Set<string>(); let l = ''; const soltar = () => { const t = llano(l); l = ''; if (t.length >= 4) r.add(t); for (const n of t.match(/[\w.-]*\d[\w.-]*/g) ?? []) if (n.replace(/\D/g, '').length >= 5) r.add(n.replace(/[.-]+$/, '')); };
+  try {
+    pagina.toStructuredText('preserve-whitespace').walk({
+      onChar(c, _o, _f, _t, q) { const x = (q[0] + q[2] + q[4] + q[6]) / 4, y = (q[1] + q[3] + q[5] + q[7]) / 4; if (zonas.some(z => x > z.x && x < z.x + z.w && y > z.y && y < z.y + z.h)) l += c; else if (l) soltar(); },
+      endLine: soltar
+    });
+  } catch { /* página sin texto legible */ }
+  return [...r];
+}
+/* El índice y las propiedades del documento suelen repetir títulos y nombres. */
+function limpiarRepetidos(doc: M.PDFDocument, dichos: string[]) {
+  if (!dichos.length) return; const repite = (t: string) => { const x = llano(t); return dichos.some(d => x.includes(d)); };
+  const raiz = doc.getTrailer().get('Root'), info = doc.getTrailer().get('Info'), visto = new Set<number>();
+  const rama = (o: M.PDFObject) => { for (let n = o; n.isDictionary() && !(n.isIndirect() && visto.has(n.asIndirect())); n = n.get('Next')) { if (n.isIndirect()) visto.add(n.asIndirect()); const t = n.get('Title'); if (t.isString() && repite(t.asString())) n.put('Title', doc.newString('(borrado)')); rama(n.get('First')); } };
+  try { rama(raiz.get('Outlines').get('First')); } catch { /* índice mal formado */ }
+  if (info.isDictionary()) { const ks: string[] = []; info.forEach((v, k) => { if (v.isString() && repite(v.asString())) ks.push(String(k)); }); ks.forEach(k => info.delete(k)); }
+  const xmp = raiz.get('Metadata'); if (xmp.isStream()) { const t = new TextDecoder().decode(xmp.readStream().asUint8Array()).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)); if (repite(t) || repite(t.replace(/<[^>]*>/g, ' '))) raiz.delete('Metadata'); }
+}
+
 /* Borra todo lo que toca las zonas: campos (con su valor), comentarios, texto, píxeles y textos alternativos. */
 function borrarSensible(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]) {
   const toca = (b: M.Rect) => zonas.some(z => b[0] < z.x + z.w && b[2] > z.x && b[1] < z.y + z.h && b[3] > z.y);
-  for (const w of pagina.getWidgets()) {
+  const dichos = textoEnZonas(pagina, zonas);
+  for (const w of [...pagina.getWidgets()]) { // copia: al borrar, la lista original se acorta y se saltaría uno de cada dos
     if (!toca(w.getBounds())) continue;
     let c = w.getObject();
     for (let n = 0; n < 8 && c.isDictionary(); n++) { const padre = c.get('Parent'); for (const k of ['V', 'DV', 'RV', 'AP', 'MK', 'TU', 'Opt', 'I']) c.delete(k); if (!c.get('T').isNull() || !padre.isDictionary()) break; c = padre; }
     pagina.deleteAnnotation(w);
   }
-  for (const a of pagina.getAnnotations()) if (a.getType() !== 'Redact' && toca(a.getBounds())) pagina.deleteAnnotation(a);
+  // Comentarios: los que tocan la zona y, con ellos, sus respuestas (que conservarían dentro el comentario borrado).
+  const notas = [...pagina.getAnnotations()].filter(a => a.getType() !== 'Redact'), num = (o: M.PDFObject) => (o.isIndirect() ? o.asIndirect() : -1);
+  const fuera = new Set(notas.filter(a => toca(a.getBounds())));
+  for (let antes = -1; antes !== fuera.size;) { antes = fuera.size; const ns = new Set([...fuera].map(a => num(a.getObject())).filter(n => n > 0)); for (const a of notas) if (!fuera.has(a) && ns.has(num(a.getObject().get('IRT')))) fuera.add(a); }
+  for (const a of fuera) pagina.deleteAnnotation(a);
   redactar(doc, pagina, zonas);
+  limpiarRepetidos(doc, dichos);
   const obj = pagina.getObject(); obj.delete('Thumb'); obj.delete('PieceInfo');
   // «ActualText» y «Alt» guardan el mismo texto junto al contenido.
   const quitarAlt = (d: M.PDFObject) => { if (d.isDictionary()) { d.delete('ActualText'); d.delete('Alt'); d.delete('E'); } };
-  const props = obj.getInheritable('Resources').get('Properties'); if (props.isDictionary()) props.forEach(quitarAlt);
   const cont = obj.get('Contents'), partes = cont.isArray() ? Array.from({ length: cont.length }, (_, i) => cont.get(i)) : [cont];
+  // También dentro de los grupos (Form XObject), que pueden contener otros.
+  const vistos = new Set<number>(), recursos = (r: M.PDFObject) => {
+    if (!r.isDictionary()) return; const props = r.get('Properties'); if (props.isDictionary()) props.forEach(quitarAlt);
+    const xs = r.get('XObject'); if (xs.isDictionary()) xs.forEach(x => { if (!x.isIndirect() || vistos.has(x.asIndirect()) || !x.isStream() || x.get('Subtype').toString() !== '/Form') return; vistos.add(x.asIndirect()); partes.push(x); recursos(x.get('Resources')); });
+  };
+  recursos(obj.getInheritable('Resources'));
   for (const s of partes) {
     if (!s.isStream()) continue;
     const b = s.readStream().asUint8Array(); let t = ''; for (let i = 0; i < b.length; i += 8192) t += String.fromCharCode(...b.subarray(i, i + 8192));

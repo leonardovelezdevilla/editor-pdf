@@ -9,7 +9,7 @@ import { nuevoId, type EstiloTexto, type Corte, type Herramienta, type Obj, type
 import { cargarFuente } from '../core/fuentes';
 import { zonaParaTapar } from '../core/exportar';
 import { SELLO, anchoSello, basesSello, objetoRelleno } from '../core/relleno';
-import { angulo360, cajaDe, conTam, dentroDe, enderezar, esLinea as esUnaLinea, rotar, seGira } from '../core/geometria';
+import { angulo360, bajoZona, cajaDe, conTam, dentroDe, enderezar, esLinea as esUnaLinea, rotar, seGira } from '../core/geometria';
 import { Recorte } from './Recorte';
 import { cssTexto, altoTexto } from './texto';
 import { CamposFormulario } from './Formulario';
@@ -583,7 +583,7 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
           {(visible || retener) && herramienta === 'seleccionar' && !cuentagotas && p.origen.tipo === 'pdf' && <CapaTexto p={p} zoom={zoom} zonas={zonas} />}
           {imgsVisibles.map((im, i) => <div key={i} className="img-original" data-img={imgs.indexOf(im)} title="Clic para mover, achicar o eliminar esta imagen" {...conTecla('Imagen del PDF', () => convertirImagen(im))} style={{ left: im.x * zoom, top: im.y * zoom, width: im.w * zoom, height: im.h * zoom }} />)}
           {bloquesVisibles.map(b => <div key={b.id} className="bloque" data-bloque={b.id} {...(cuentagotas ? {} : conTecla(`Editar texto: ${b.texto.slice(0, 60)}`, () => convertirBloque(b)))} title={cuentagotas ? "Clic para copiar el estilo de este texto" : "Clic para editar este texto"} style={{ left: b.x * zoom - 2, top: b.y * zoom - 2, width: b.w * zoom + 4, height: b.h * zoom + 4 }} />)}
-          {objetos.map(o => <ObjetoVista key={o.id} o={o} zoom={zoom} sel={seleccion.includes(o.id) && recorte?.id !== o.id} asas={unico} editando={editando === o.id} alTerminar={terminarTexto} alEnfocar={herramienta === 'seleccionar' || modoEditar ? enfocar : undefined} />)}
+          {objetos.map(o => <ObjetoVista key={o.id} o={o} zoom={zoom} sel={seleccion.includes(o.id) && recorte?.id !== o.id} asas={unico && !bajoZona(o, zonas)} editando={editando === o.id} alTerminar={terminarTexto} alEnfocar={herramienta === 'seleccionar' || modoEditar ? enfocar : undefined} />)}
           {zonas.filter(z => z.que === 'todo').map(z => <div key={z.id} className="zona-censura" style={{ left: z.x * zoom, top: z.y * zoom, width: z.w * zoom, height: z.h * zoom }}>
             <button title="Quitar esta zona: no se borrará" aria-label="Quitar esta zona marcada para borrar" onClick={() => despachar({ t: 'noQuitar', id: z.id })}>✕</button></div>)}
           {recorte && objetos.map(o => o.id === recorte.id && o.tipo === 'imagen' && <Recorte key={o.id} o={o} c={recorte.c} zoom={zoom} giro={p.giro} />)}

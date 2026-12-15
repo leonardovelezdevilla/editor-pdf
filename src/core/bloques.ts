@@ -15,6 +15,8 @@ export interface Fila {
   izquierda: number; derecha: number;
   /** Línea suelta centrada en la página (un título). */
   centrada: boolean;
+  /** Superíndices y subíndices: se escriben con su carácter propio, y del original se borran aparte porque quedan fuera de la franja. */
+  extra: Rect[];
 }
 export interface BloqueTexto extends Rect {
   id: string; texto: string; estilo: EstiloTexto; lineas: Rect[]; filas: Fila[];
@@ -26,11 +28,24 @@ export interface BloqueTexto extends Rect {
   mixto: boolean;
 }
 
-interface Frag { x: number; base: number; w: number; tam: number; ang: number; texto: string; fuente: string; familia: string }
-interface Linea { x: number; x2: number; base: number; tam: number; ang: number; frags: Frag[]; fila: Fila }
+interface Frag { extra?: Rect; x: number; base: number; w: number; tam: number; ang: number; texto: string; fuente: string; familia: string }
+interface Linea { x: number; x2: number; base: number; tam: number; ang: number; renglon: Linea[]; frags: Frag[]; fila: Fila }
 
 /** Franja central de una línea: basta para borrar sus letras sin tocar las de las líneas vecinas, por juntas que estén. */
 export const franja = (m: Rect): Rect => ({ x: m.x, y: m.y + m.h * 0.3, w: m.w, h: m.h * 0.3 });
+const ALTOS: Record<string, string> = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '+': '⁺', '-': '⁻', '(': '⁽', ')': '⁾', n: 'ⁿ', o: 'º', a: 'ª' };
+const BAJOS: Record<string, string> = { '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉', '+': '₊', '-': '₋', '(': '₍', ')': '₎' };
+/* «m²», «1.er», «H₂O»: letra chica, subida o bajada, pegada a otra mayor. Pasa a ser parte de ese texto. */
+function indices(frag: Frag[]) {
+  for (const f of frag) {
+    const n = frag.find(n => n !== f && !n.extra && n.ang === f.ang && f.tam < n.tam * 0.8 && Math.abs(n.base - f.base) < n.tam * 0.6 && Math.abs(n.base - f.base) > n.tam * 0.06 && (Math.abs(f.x - n.x - n.w) < n.tam * 0.25 || Math.abs(n.x - f.x - f.w) < n.tam * 0.15)); if (!n) continue;
+    const tabla = f.base < n.base ? ALTOS : BAJOS, t = f.texto.trim(); if (t.length > 6) continue;
+    f.extra = { x: f.x, y: f.base - f.tam * 0.5, w: f.w, h: f.tam * 0.35 };
+    if ([...t].every(c => tabla[c])) f.texto = [...t].map(c => tabla[c]).join('');
+    f.base = n.base; f.tam = n.tam; f.fuente = n.fuente; f.familia = n.familia;
+  }
+}
+const VINETA = /^([•◦▪‣·●○■□–—*-]|[\uF000-\uF0FF]|\(?(\d{1,3}|[a-zA-Z]|[ivxIVX]{1,4})[.)]-?)(\s|$)/, SOLO_VINETA = /^([•◦▪‣·●○■□–—*-]|[\uF000-\uF0FF]|\(?(\d{1,3}|[a-zA-Z]|[ivxIVX]{1,4})[.)]-?)$/;
 const mismaLetra = (a: EstiloTexto, b: EstiloTexto) => a.original === b.original && a.fuente === b.fuente && a.negrita === b.negrita && a.cursiva === b.cursiva && Math.abs(a.tam - b.tam) < 0.3;
 
 export async function bloquesDeTexto(pagina: PDFPageProxy): Promise<BloqueTexto[]> {
@@ -52,6 +67,7 @@ export async function bloquesDeTexto(pagina: PDFPageProxy): Promise<BloqueTexto[
     const ang = (Math.round(Math.atan2(m[1], m[0]) * 180 / Math.PI) + 360) % 360, [x, base] = aMarco(m[4], m[5], ang);
     frag.push({ x, base, w: Math.abs(it.width) * v.userUnit, tam, ang, texto: it.str, fuente: it.fontName, familia: familias[it.fontName]?.fontFamily ?? '' });
   }
+  indices(frag);
   frag.sort((a, b) => a.ang - b.ang || a.base - b.base || a.x - b.x);
 
   const estilos = new Map<string, EstiloTexto>();
@@ -71,7 +87,7 @@ export async function bloquesDeTexto(pagina: PDFPageProxy): Promise<BloqueTexto[
     const hs = r.slice(1).map((f, i) => f.x - r[i].x - r[i].w), parejo = hs.length > 2 && Math.max(...hs) < r[0].tam * 1.4 && Math.max(...hs) - Math.min(...hs) < r[0].tam * 0.12, tope = parejo ? 1.4 : 0.8;
     for (const f of r) {
       const l = propias.find(l => { const h = f.x - l.x2; return h <= Math.min(l.tam, f.tam) * tope && h >= -Math.max(l.tam, f.tam); });
-      if (l) { l.frags.push(f); l.x2 = Math.max(l.x2, f.x + f.w); if (f.w > l.x2 - l.x - f.w) l.tam = f.tam; } else propias.push({ x: f.x, x2: f.x + f.w, base: f.base, tam: f.tam, ang: f.ang, frags: [f], fila: null as unknown as Fila });
+      if (l) { l.frags.push(f); l.x2 = Math.max(l.x2, f.x + f.w); if (f.w > l.x2 - l.x - f.w) l.tam = f.tam; } else propias.push({ x: f.x, x2: f.x + f.w, base: f.base, tam: f.tam, ang: f.ang, renglon: propias, frags: [f], fila: null as unknown as Fila });
     }
     lineas.push(...propias);
   }
@@ -86,7 +102,7 @@ export async function bloquesDeTexto(pagina: PDFPageProxy): Promise<BloqueTexto[
       if (u && mismaLetra(u.estilo, e)) { u.texto += t; u.marco.w = Math.max(u.marco.x + u.marco.w, f.x + f.w) - u.marco.x; } else tramos.push({ texto: t, marco, estilo: e });
       fin = f.x + f.w;
     }
-    l.fila = { texto: tramos.map(t => t.texto).join('').replace(/\s+/g, ' ').trim(), marco: { x: l.x, y: l.base - l.tam * 0.85, w: l.x2 - l.x, h: l.tam * 1.15 }, tramos, izquierda: 0, derecha: 0, centrada: false };
+    l.fila = { texto: tramos.map(t => t.texto).join('').replace(/\s+/g, ' ').trim(), marco: { x: l.x, y: l.base - l.tam * 0.85, w: l.x2 - l.x, h: l.tam * 1.15 }, tramos, izquierda: 0, derecha: 0, centrada: false, extra: l.frags.flatMap(f => f.extra ?? []) };
   }
   for (const l of lineas) {
     const esq = [[0, 0], [v.width, v.height]].map(([x, y]) => aMarco(x, y, l.ang)[0]), u0 = Math.min(...esq), u1 = Math.max(...esq), otras = lineas.filter(o => o !== l && o.ang === l.ang);
@@ -96,12 +112,17 @@ export async function bloquesDeTexto(pagina: PDFPageProxy): Promise<BloqueTexto[
     l.fila.centrada = Math.abs((l.x + l.x2) / 2 - (u0 + u1) / 2) < 2 && l.x2 - l.x < (u1 - u0) * 0.75 && !otras.some(o => Math.abs(o.x - l.x) < 1);
   }
 
-  // 4) Párrafos
+  // 4) Párrafos. Dos renglones con celdas cortas en la misma columna son filas de una tabla, no un párrafo.
+  const corta = (l: Linea) => l.fila.texto.length < 18, tabla = (a: Linea, b: Linea) => a.renglon.length > 1 && b.renglon.length > 1 && a.renglon.some(p => corta(p) && b.renglon.some(q => corta(q) && p.x < q.x2 + 2 && p.x2 > q.x - 2));
+  const item = (l: Linea, u: Linea, g: Linea[]) => { // empieza un punto de una lista
+    const izq = l.renglon[l.renglon.indexOf(l) - 1]; if (izq && SOLO_VINETA.test(izq.fila.texto)) return true;
+    return VINETA.test(l.fila.texto) && (VINETA.test(g[0].fila.texto) || /[.;:,]$|\s[yo]$/.test(u.fila.texto) || /^[^\p{L}\d(]/u.test(l.fila.texto));
+  };
   const grupos: Linea[][] = [];
   for (const l of lineas.sort((a, b) => a.ang - b.ang || a.base - b.base || a.x - b.x)) {
     const g = grupos.find(g => {
       const u = g[g.length - 1], salto = l.base - u.base;
-      return u.ang === l.ang && Math.abs(u.tam - l.tam) < 0.6 && u.frags[0].fuente === l.frags[0].fuente && salto > 0 && salto < u.tam * 1.75 && Math.abs(l.x - g[0].x) < u.tam * 2.5;
+      return u.ang === l.ang && Math.abs(u.tam - l.tam) < 0.6 && l.frags.some(f => g.some(m => m.frags.some(n => n.fuente === f.fuente))) && !g.some(m => tabla(m, l)) && !item(l, u, g) && salto > 0 && salto < u.tam * 1.75 && Math.abs(l.x - g[0].x) < u.tam * 2.5;
     });
     if (g) g.push(l); else grupos.push([l]);
   }
@@ -114,7 +135,7 @@ function armar(id: string, filas: Fila[], angulo: number, oculto: boolean): Bloq
   const tramos = filas.flatMap(f => f.tramos), peso = (e: EstiloTexto) => tramos.reduce((s, t) => s + (mismaLetra(t.estilo, e) ? t.texto.length : 0), 0);
   const e = tramos.reduce((a, t) => (peso(t.estilo) > peso(a) ? t.estilo : a), tramos[0].estilo);
   const varia = (xs: number[]) => Math.max(...xs) - Math.min(...xs), izq = varia(ms.map(m => m.x)), der = varia(ms.map(m => m.x + m.w)), cen = varia(ms.map(m => m.x + m.w / 2));
-  const alinear = filas.length === 1 ? (filas[0].centrada ? 'center' : 'left') : izq > 3 && cen < 1.5 ? 'center' : izq > 3 && der < 1.5 ? 'right' : filas.length > 2 && varia(ms.slice(0, -1).map(m => m.x + m.w)) < 1.5 && ms[ms.length - 1].x + ms[ms.length - 1].w < u + w + 0.5 ? 'justify' : 'left';
+  const alinear = filas.length === 1 ? (filas[0].centrada ? 'center' : filas[0].derecha - u - w < 1 && u - filas[0].izquierda > 40 ? 'right' : 'left') : izq > 3 && cen < 1.5 ? 'center' : izq > 3 && der < 1.5 ? 'right' : filas.length > 2 && varia(ms.slice(0, -1).map(m => m.x + m.w)) < 1.5 && ms[ms.length - 1].x + ms[ms.length - 1].w < u + w + 0.5 ? 'justify' : 'left';
   // Distancia entre líneas del original, si es regular.
   const bases = ms.map(m => m.y + m.h * 0.85 / 1.15), saltos = bases.slice(1).map((b, i) => b - bases[i]), salto = saltos.length && varia(saltos) < e.tam * 0.2 ? Math.round((bases[bases.length - 1] - bases[0]) / saltos.length / e.tam * 1000) / 1000 : 0;
   // Si la primera palabra de la línea siguiente cabía en esta, el salto era a propósito (direcciones, listas). En cajas estrechas, siempre.
@@ -142,10 +163,16 @@ export function bloquesVivos(bloques: BloqueTexto[], zonas: Quitar[]): BloqueTex
       const m = franja(t.marco), r = aVista({ x: m.x, y: m.y + m.h * 0.35, w: Math.max(m.w, 0.1), h: m.h * 0.3 }, b.angulo);
       return !zs.some(z => Math.max(0, Math.min(z.x + z.w, r.x + r.w) - Math.max(z.x, r.x)) * Math.max(0, Math.min(z.y + z.h, r.y + r.h) - Math.max(z.y, r.y)) > r.w * r.h * 0.3);
     };
-    const filas = b.filas.map(f => ({ f, ts: f.tramos.filter(vive) }));
+    // Una línea con un dato sensible marcado no se puede editar: el dato se correría fuera de la zona.
+    const secreta = (f: Fila) => { const r = aVista(franja(f.marco), b.angulo); return zs.some(z => z.que === 'todo' && z.x < r.x + r.w && z.x + z.w > r.x && z.y < r.y + r.h && z.y + z.h > r.y); };
+    const filas = b.filas.map(f => ({ f, ts: secreta(f) ? [] : f.tramos.filter(vive) }));
     if (filas.every(x => x.ts.length === x.f.tramos.length)) return [b];
     const grupos: Fila[][] = [[]];
-    for (const { f, ts } of filas) { if (!ts.length) { grupos.push([]); continue; } grupos[grupos.length - 1].push(ts.length === f.tramos.length ? f : { ...f, centrada: false, ...recorte(ts) }); }
+    for (const { f, ts } of filas) { if (!ts.length) { grupos.push([]); continue; } if (ts.length === f.tramos.length) { grupos[grupos.length - 1].push(f); continue; }
+      // Los tramos que ya no son vecinos quedan como textos separados.
+      const partes: Tramo[][] = []; f.tramos.forEach((t, k) => { if (!ts.includes(t)) return; if (k && ts.includes(f.tramos[k - 1])) partes[partes.length - 1].push(t); else partes.push([t]); });
+      partes.forEach(p => grupos.push([{ ...f, centrada: false, ...recorte(p) }])); grupos.push([]);
+    }
     return grupos.filter(g => g.length).map((g, i) => armar(`${b.id}-${i}`, g, b.angulo, b.oculto));
   });
 }

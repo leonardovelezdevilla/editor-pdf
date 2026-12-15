@@ -10,7 +10,7 @@ import { guardarCopia, leerCopia, listarCopias, borrarCopia, copiaOcupada, ocupa
 import { descifrar, iniciarMotor } from '../core/motor';
 import { cargarFuente } from '../core/fuentes';
 import { EN_CLAUDE, ErrorGuardar, guardarAjuste, guardarArchivo, leerAjuste } from '../core/entorno';
-import { ENTERA, enderezar, recortada } from '../core/geometria';
+import { ENTERA, enderezar, recortada, AVISO_ZONA, bajoZona } from '../core/geometria';
 import { RELLENO_INICIAL, type Relleno } from '../core/relleno';
 
 /** dura: milisegundos en pantalla (0 = hasta que se cierre). */
@@ -106,7 +106,9 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   const doc = estado.doc;
   const [herramienta, setHerramientaS] = useState<Herramienta>('seleccionar');
   const [seleccion, seleccionar] = useState<string[]>([]);
-  const [editando, setEditando] = useState<string | null>(null);
+  const [editando, ponerEditando] = useState<string | null>(null);
+  const protegido = useRef<(id: string) => boolean>(() => false);
+  const setEditando = useCallback((id: string | null) => { if (!id || !protegido.current(id)) ponerEditando(id); }, []);
   const [zoom, setZoomS] = useState(1);
   const [paginaActual, setPaginaActual] = useState(0);
   const [vista, setVistaS] = useState<'documento' | 'paginas'>('documento');
@@ -168,6 +170,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     if (h === 'editar') iniciarMotor();
   }, []);
   const setZoom = useCallback((z: number | ((z: number) => number)) => { fijarAncla(); setZoomS(v => Math.min(4, Math.max(0.25, Math.round((typeof z === 'function' ? z(v) : z) * 100) / 100))); }, []);
+  protegido.current = id => { const o = estado.doc.objetos.find(x => x.id === id); if (!o || !bajoZona(o, estado.doc.quitar)) return false; avisar(AVISO_ZONA, 'info'); return true; };
   const irAPagina = useCallback((n: number) => {
     destino.n = n; setPaginaActual(n); setVista('documento');
     requestAnimationFrame(() => document.querySelector(`[data-indice="${n}"]`)?.scrollIntoView({ block: 'start', behavior: suave() }));

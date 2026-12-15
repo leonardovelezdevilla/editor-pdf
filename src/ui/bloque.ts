@@ -7,9 +7,10 @@ import { altoTexto, anchoTexto, baseLinea } from './texto';
 
 /** en: inicio en el marco del texto, si se coloca corrido respecto al original. */
 export function objetoDeBloque(b: BloqueTexto, pagina: string, estilo: EstiloTexto, texto = b.texto, fondo?: string, en = b.marco.u): { o: ObjTexto; zonas: Quitar[]; colocar: (x: ObjTexto) => Partial<ObjTexto> } {
-  const zonas: Quitar[] = b.filas.map(f => {
+  const zonas: Quitar[] = b.filas.flatMap(f => {
     const m = f.marco, r = franja(m);
-    return { id: nuevoId('q'), pagina, que: 'texto', ...aVista({ x: r.x - 0.5, y: r.y, w: r.w + 1, h: r.h }, b.angulo), linea: aVista({ x: m.x - 1, y: m.y - m.h * 0.13, w: m.w + 2 + (b.oculto ? m.h * 0.2 : 0), h: m.h * 1.2 }, b.angulo), ...(b.oculto ? { fondo: fondo ?? '#ffffff' } : {}) };
+    const indices: Quitar[] = f.extra.filter(e => e.x + e.w / 2 > m.x - 1 && e.x + e.w / 2 < m.x + m.w + 1).map(e => ({ id: nuevoId('q'), pagina, que: 'texto', ...aVista(e, b.angulo), linea: aVista({ x: e.x - 0.5, y: e.y - e.h, w: e.w + 1, h: e.h * 2.8 }, b.angulo) }));
+    return [...indices, { id: nuevoId('q'), pagina, que: 'texto', ...aVista({ x: r.x - 0.5, y: r.y, w: r.w + 1, h: r.h }, b.angulo), linea: aVista({ x: m.x - 1, y: m.y - m.h * 0.13, w: m.w + 2 + (b.oculto ? m.h * 0.2 : 0), h: m.h * 1.2 }, b.angulo), ...(b.oculto ? { fondo: fondo ?? '#ffffff' } : {}) } satisfies Quitar];
   });
   // Una línea suelta puede crecer hasta su vecina o el margen; un párrafo conserva su ancho.
   const suelto = b.filas.length === 1 || texto.includes('\n'), justo = estilo.alinear === 'justify' ? b.marco.w + 0.5 : b.marco.w * 1.04 + 2, base = b.filas[0].marco.y + b.filas[0].marco.h * 0.85 / 1.15, centro = en + b.marco.w / 2, izq = Math.max(...b.filas.map(f => f.izquierda)), der = Math.min(...b.filas.map(f => f.derecha));

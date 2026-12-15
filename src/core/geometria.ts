@@ -1,6 +1,6 @@
 /* Geometría de los objetos: giro alrededor de su centro, cambios de tamaño con un punto fijo, recorte, alineación.
    Todo en el espacio de vista de la página (puntos, origen arriba-izquierda, giro en grados en sentido horario). */
-import type { Corte, Obj, ObjImagen, Pagina, Rect } from './tipos';
+import type { Corte, Obj, ObjImagen, Pagina, Quitar, Rect } from './tipos';
 
 export const esLinea = (o: Obj) => o.tipo === 'forma' && (o.forma === 'linea' || o.forma === 'flecha');
 /** Los que tienen giro propio. Las líneas se giran moviendo sus puntas; las marcas y notas siguen al texto. */
@@ -20,6 +20,12 @@ export function cajaDe(o: Obj): Rect {
   const t = o.angulo * Math.PI / 180, c = Math.abs(Math.cos(t)), s = Math.abs(Math.sin(t)), W = w * c + h * s, H = w * s + h * c;
   return { x: x + (w - W) / 2, y: y + (h - H) / 2, w: W, h: H };
 }
+/** Texto con una parte marcada como dato sensible: si se reescribe, el dato se correría fuera de la zona y quedaría a la vista. */
+export function bajoZona(o: Obj, quitar: Quitar[]): boolean {
+  if (o.tipo !== 'texto') return false; const c = cajaDe(o), m = Math.min(o.estilo.tam * 0.3, c.w / 4, c.h / 4);
+  return quitar.some(z => z.que === 'todo' && z.pagina === o.pagina && z.x < c.x + c.w - m && z.x + z.w > c.x + m && z.y < c.y + c.h - m && z.y + z.h > c.y + m);
+}
+export const AVISO_ZONA = 'Este texto tiene una parte marcada para borrar. Quita la zona con su ✕, cámbialo y vuelve a marcarla.';
 export function union(cajas: Rect[]): Rect {
   const x = Math.min(...cajas.map(c => c.x)), y = Math.min(...cajas.map(c => c.y));
   return { x, y, w: Math.max(...cajas.map(c => c.x + c.w)) - x, h: Math.max(...cajas.map(c => c.y + c.h)) - y };

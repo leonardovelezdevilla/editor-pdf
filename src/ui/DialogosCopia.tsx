@@ -16,7 +16,7 @@ import { aExcel } from '../core/excel';
 import { crearZip } from '../core/zip';
 import { normalizar, paginaPdf, renderizar } from '../core/pdf';
 import { cargarFuente } from '../core/fuentes';
-import { conTam } from '../core/geometria';
+import { conTam, bajoZona } from '../core/geometria';
 import type { Obj, ObjTexto, Pagina, Quitar } from '../core/tipos';
 
 const nombreCon = (nombre: string, fin: string) => (nombre || 'documento.pdf').replace(/(\.pdf)?$/i, fin);
@@ -186,7 +186,7 @@ export function ReemplazarDialogo() {
     const t = setTimeout(async () => {
       const re = patron(q), nq = normalizar(q.trim()).replace(/\s+/g, ' '); let c = 0, otro = false;
       const ver = (t: string) => { c += t.match(re)?.length ?? 0; otro ||= normalizar(t).replace(/\s+/g, ' ').includes(nq); };
-      for (const o of ed.doc.objetos) if (o.tipo === 'texto') ver(o.texto);
+      for (const o of ed.doc.objetos) if (o.tipo === 'texto' && !bajoZona(o, ed.doc.quitar)) ver(o.texto);
       for (const p of ed.doc.paginas) { if (!vivo) return; for (const b of await vivosDe(p)) ver(b.texto); }
       if (vivo) { setN(c); setParecido(otro); }
     }, 250);
@@ -194,7 +194,7 @@ export function ReemplazarDialogo() {
   }, [q, exacto]); // eslint-disable-line react-hooks/exhaustive-deps
   const reemplazar = async () => {
     setVa(true); let simples = 0; const re = patron(q), cambiados: Obj[] = [], nuevos: Obj[] = [], quitar: Quitar[] = [];
-    for (const o of ed.doc.objetos) if (o.tipo === 'texto' && o.texto.search(re) >= 0) { const x: ObjTexto = { ...o, texto: o.texto.replace(re, () => por) }; cambiados.push({ ...x, ...conTam(o, o.w, altoTexto(x)) }); }
+    for (const o of ed.doc.objetos) if (o.tipo === 'texto' && !bajoZona(o, ed.doc.quitar) && o.texto.search(re) >= 0) { const x: ObjTexto = { ...o, texto: o.texto.replace(re, () => por) }; cambiados.push({ ...x, ...conTam(o, o.w, altoTexto(x)) }); }
     for (const p of ed.doc.paginas) {
       const bs = (await vivosDe(p)).filter(b => b.texto.search(re) >= 0); if (!bs.length) continue;
       const c = await lienzoDe(p);
@@ -203,7 +203,6 @@ export function ReemplazarDialogo() {
         const r = reemplazarEnBloque(b, p.id, re, por, x => colorDe(c, p.ancho, x.lineas[0] ?? x), b.oculto ? fondoDe(c, p.ancho, b) : undefined);
         nuevos.push(...r.objs); quitar.push(...r.zonas); if (r.simple) simples++;
       }
-      if (c) c.width = c.height = 0;
     }
     ed.despachar({ t: 'reemplazar', cambiados, nuevos, quitar }); ed.setDialogo(null);
     ed.avisarDeshacer(`${n} cambio${n === 1 ? '' : 's'} hecho${n === 1 ? '' : 's'}. ${simples ? `En ${simples} párrafo${simples === 1 ? '' : 's'} con letras mezcladas (negrita, cursiva…) quedó una sola: revísalo${simples === 1 ? '' : 's'}.` : 'Revisa cómo quedó.'}`);

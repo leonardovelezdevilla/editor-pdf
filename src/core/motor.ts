@@ -61,7 +61,7 @@ export async function redactarArchivo(id: string, bytes: Uint8Array, zonas: Reco
 /** ppp: resolución máxima de las fotos; 0 = sin perder calidad. */
 export const comprimir = (bytes: Uint8Array, ppp: number) => pedir<Uint8Array>({ op: 'comprimir', bytes: bytes.slice(), ppp });
 /** dichos: textos marcados en páginas que no van en este archivo, para quitarlos también del índice y las propiedades. */
-export const borrarZonas = (bytes: Uint8Array, zonas: Record<number, Zona[]>, dichos: string[] = []) => pedir<{ bytes: Uint8Array; parciales: number; adjuntos: number }>({ op: 'borrar', bytes: bytes.slice(), zonas, dichos });
+export const borrarZonas = (bytes: Uint8Array, zonas: Record<number, Zona[]>, dichos: string[] = []) => pedir<{ bytes: Uint8Array; parciales: number; adjuntos: number; escondidos: number }>({ op: 'borrar', bytes: bytes.slice(), zonas, dichos });
 /** Lo que se lee en unas zonas de una página original. */
 export async function leerZonas(id: string, bytes: Uint8Array, indice: number, zonas: Zona[]) { await asegurar(id, bytes); return pedir<string[]>({ op: 'leer', id, indice, zonas }); }
 export const aplanar = (bytes: Uint8Array, anotaciones: boolean, campos: boolean) => pedir<Uint8Array>({ op: 'aplanar', bytes: bytes.slice(), anotaciones, campos });

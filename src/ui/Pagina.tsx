@@ -11,7 +11,7 @@ import { zonaParaTapar } from '../core/exportar';
 import { SELLO, anchoSello, basesSello, objetoRelleno } from '../core/relleno';
 import { AVISO_ZONA, angulo360, bajoZona, cajaDe, conTam, dentroDe, enderezar, esLinea as esUnaLinea, rotar, seGira } from '../core/geometria';
 import { Recorte } from './Recorte';
-import { cssTexto, altoTexto } from './texto';
+import { cssTexto, altoTexto, palabraLarga } from './texto';
 import { CamposFormulario } from './Formulario';
 import { CapaTexto, seleccionToca } from './TextoOriginal';
 import { objetoDeBloque } from './bloque';
@@ -167,7 +167,7 @@ export const ObjetoVista = memo(function ObjetoVista({ o, zoom, sel, asas = true
   let cuerpo: React.ReactNode = null;
   switch (o.tipo) {
     case 'texto': {
-      const css = { ...cssTexto(o.estilo, zoom), opacity: o.opacidad ?? 1 };
+      const css = { ...cssTexto(o.estilo, zoom), opacity: o.opacidad ?? 1, ...(palabraLarga(o) ? { overflowWrap: 'anywhere' as const } : {}) };
       cuerpo = editando
         ? <div ref={ref} className="texto-editable" contentEditable={EDITABLE} suppressContentEditableWarning spellCheck lang="es" style={css} role="textbox" aria-multiline="true" aria-label="Texto" data-vacio="Escribe aquí"
             onBlur={e => terminar((e.currentTarget as HTMLDivElement).innerText)}
@@ -330,15 +330,26 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
     return o;
   }
 
+  const alrededor = useRef<{ vivos: BloqueTexto[]; objetos: Obj[] }>({ vivos: [], objetos: [] });
   const terminarTexto = useCallback((o: ObjTexto, texto: string) => {
     const { despachar } = ed;
     ed.setEditando(null);
     // Un párrafo del PDF que se deja vacío queda borrado, sin una caja invisible encima.
     if (!texto.trim()) { despachar(o.deOriginal ? { t: 'borrar', ids: [o.id] } : { t: 'descartarVacio', id: o.id }); ed.seleccionar([]); return; }
     if (texto === o.texto) { despachar({ t: 'terminarSinCambios', id: o.id }); return; }
-    despachar({ t: 'cambiar', id: o.id, cambios: { texto, ...conTam(o, o.w, altoTexto({ ...o, texto })) } });
+    // Un párrafo del PDF que ahora ocupa más y pisaría lo de abajo: se prueba con una letra apenas menor; si no basta, se avisa.
+    let estilo = o.estilo; const alto = (e: EstiloTexto) => altoTexto({ ...o, texto, estilo: e }), h0 = o.h;
+    if (o.deOriginal && !o.angulo && alto(estilo) > h0 + 1) {
+      const otros = [...alrededor.current.vivos.filter(b => !b.angulo), ...alrededor.current.objetos.filter(x => x.id !== o.id && x.tipo === 'texto')].filter(b => b.y + b.h * 0.5 > o.y + h0 && b.x < o.x + o.w - 2 && b.x + b.w > o.x + 2), tope = Math.min(...otros.map(b => b.y)) + o.estilo.tam * 0.3;
+      if (o.y + alto(estilo) > tope) {
+        const e = [0.98, 0.96, 0.94, 0.92, 0.9].map(k => ({ ...o.estilo, tam: Math.floor(o.estilo.tam * k * 10) / 10 })).find(e => o.y + alto(e) <= tope);
+        if (e) { estilo = e; ed.avisar(`Para que no se encime con lo de abajo, la letra de este párrafo pasó de ${o.estilo.tam} a ${e.tam} pt.`, 'info'); }
+        else ed.avisar('El texto creció y se encima con lo de abajo. Ensancha el cuadro, achica la letra o mueve uno de los dos.', 'info');
+      }
+    }
+    despachar({ t: 'cambiar', id: o.id, cambios: { texto, estilo, ...conTam(o, o.w, alto(estilo)) } });
     despachar({ t: 'confirmar' }); // crear el texto y escribirlo es un solo paso para deshacer
-    const n = { ...o, texto, ...conTam(o, o.w, altoTexto({ ...o, texto })) } as ObjTexto, c = cajaDe(n), antes = cajaDe(o), pg = ed.doc.paginas.find(x => x.id === o.pagina);
+    const n = { ...o, texto, estilo, ...conTam(o, o.w, alto(estilo)) } as ObjTexto, c = cajaDe(n), antes = cajaDe(o), pg = ed.doc.paginas.find(x => x.id === o.pagina);
     const fuera = (r: Rect) => pg && Math.max(r.x + r.w - pg.ancho, r.y + r.h - pg.alto, -r.x, -r.y); if (pg && fuera(c)! > 6 && fuera(c)! > fuera(antes)! + 1) ed.avisar('El texto se sale de la página y esa parte no se verá al guardar. Súbelo, ensancha el cuadro o achica la letra.', 'info');
   }, [ed]);
 
@@ -580,7 +591,7 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
     if (h === 'linea' || h === 'flecha') { ed.agregarObjetos([{ id: nuevoId(), tipo: 'forma', forma: h, pagina: p.id, x: arr.x0, y: arr.y0, w: arr.x - arr.x0, h: arr.y - arr.y0, color: ed.tinta.color, grosor: ed.tinta.grosor, relleno: null }]); ed.setHerramienta('seleccionar'); }
   }
 
-  const vivos = useMemo(() => bloquesVivos(bloques, zonas), [bloques, zonas]);
+  const vivos = useMemo(() => bloquesVivos(bloques, zonas), [bloques, zonas]); alrededor.current = { vivos, objetos };
   const enfocar = useCallback((id: string) => { if (!ed.seleccion.includes(id)) ed.seleccionar([id]); }, [ed]);
   const bloquesVisibles = modoEditar || cuentagotas ? vivos : [];
   const imgsVisibles = modoEditar ? imgs.filter(im => !zonas.some(z => quitaImagen(im, z))).sort((a, b) => b.w * b.h - a.w * a.h) : [];

@@ -28,7 +28,7 @@ export interface BloqueTexto extends Rect {
   mixto: boolean;
 }
 
-interface Frag { extra?: Rect; x: number; base: number; w: number; tam: number; ang: number; texto: string; fuente: string; familia: string }
+interface Frag { extra?: Rect; espacio?: boolean; x: number; base: number; w: number; tam: number; ang: number; texto: string; fuente: string; familia: string }
 interface Linea { x: number; x2: number; base: number; tam: number; ang: number; renglon: Linea[]; frags: Frag[]; fila: Fila }
 
 /** Franja central de una línea: basta para borrar sus letras sin tocar las de las líneas vecinas, por juntas que estén. */
@@ -60,12 +60,12 @@ export async function bloquesDeTexto(pagina: PDFPageProxy): Promise<BloqueTexto[
   const familias = contenido.styles as Record<string, { fontFamily: string }>;
 
   // 1) Fragmentos en el marco del propio texto. Los espacios sueltos no cuentan: pdf.js les da el ancho de todo el hueco, y unirían columnas.
-  const frag: Frag[] = [];
+  const frag: Frag[] = []; let espacio = false; // había un espacio justo antes, aunque el hueco sea pequeño
   for (const i of contenido.items) {
-    if (!('str' in i) || !i.str.trim()) continue; const it = i as TextItem;
+    if (!('str' in i)) continue; if (!i.str.trim()) { espacio ||= !!i.str; continue; } const tras = espacio; espacio = false; const it = i as TextItem;
     const m = pdfjs.Util.transform(v.transform, it.transform), tam = Math.hypot(m[2], m[3]); if (tam <= 1) continue;
     const ang = (Math.round(Math.atan2(m[1], m[0]) * 180 / Math.PI) + 360) % 360, [x, base] = aMarco(m[4], m[5], ang);
-    frag.push({ x, base, w: Math.abs(it.width) * v.userUnit, tam, ang, texto: it.str, fuente: it.fontName, familia: familias[it.fontName]?.fontFamily ?? '' });
+    frag.push({ x, base, w: Math.abs(it.width) * v.userUnit, tam, ang, texto: it.str, espacio: tras, fuente: it.fontName, familia: familias[it.fontName]?.fontFamily ?? '' });
   }
   indices(frag);
   frag.sort((a, b) => a.ang - b.ang || a.base - b.base || a.x - b.x);
@@ -101,7 +101,7 @@ export async function bloquesDeTexto(pagina: PDFPageProxy): Promise<BloqueTexto[
   for (const l of lineas) {
     const tramos: Tramo[] = []; let fin = l.x;
     for (const f of l.frags) {
-      const e = estiloDe(f), u = tramos[tramos.length - 1], esp = f.x - fin > f.tam * 0.18 ? ' ' : '', t = f.texto.replace(/\s+/g, ' ');
+      const e = estiloDe(f), u = tramos[tramos.length - 1], esp = f.x - fin > f.tam * (f.espacio ? 0.04 : 0.18) ? ' ' : '', t = f.texto.replace(/\s+/g, ' ');
       const marco = { x: f.x, y: f.base - f.tam * 0.85, w: f.w, h: f.tam * 1.15 };
       if (u && esp && !u.texto.endsWith(' ') && !t.startsWith(' ')) u.texto += ' ';
       if (u && mismaLetra(u.estilo, e)) { u.texto += t; u.marco.w = Math.max(u.marco.x + u.marco.w, f.x + f.w) - u.marco.x; } else tramos.push({ texto: t, marco, estilo: e });
@@ -127,10 +127,15 @@ export async function bloquesDeTexto(pagina: PDFPageProxy): Promise<BloqueTexto[
   for (const l of lineas.sort((a, b) => a.ang - b.ang || a.base - b.base || a.x - b.x)) {
     const g = grupos.find(g => {
       const u = g[g.length - 1], salto = l.base - u.base;
-      return u.ang === l.ang && Math.abs(u.tam - l.tam) < 0.6 && l.frags.some(f => g.some(m => m.frags.some(n => n.fuente === f.fuente))) && !g.some(m => tabla(m, l)) && !item(l, u, g) && salto > u.tam * 0.8 && salto < u.tam * 1.75 && l.x < Math.max(...g.map(m => m.x2)) && l.x2 > Math.min(...g.map(m => m.x))
+      return u.ang === l.ang && Math.abs(u.tam - l.tam) < 0.6 && l.frags.some(f => g.some(m => m.frags.some(n => n.fuente === f.fuente))) && !g.some(m => tabla(m, l)) && !(l.renglon.length > 1 && u.renglon.length === 1 && g.length > 1 && l.renglon.some(q => q !== l && corta(q)) && salto > (u.base - g[g.length - 2].base) * 1.08) && !item(l, u, g) && salto > u.tam * 0.8 && salto < u.tam * 1.75 && l.x < Math.max(...g.map(m => m.x2)) && l.x2 > Math.min(...g.map(m => m.x))
         && (Math.min(Math.abs(l.x - g[0].x), Math.abs(l.x - u.x)) < u.tam * 2.5 || (g.length === 1 && l.x < u.x && u.x - l.x < u.tam * 4.5 && u.x2 > l.x2 - l.tam * 3)); // o con sangría en la primera línea
     });
     if (g) g.push(l); else grupos.push([l]);
+  }
+  // Un salto claramente mayor que los demás separa dos textos (filas de una tabla con descripciones de varias líneas).
+  for (let k = 0; k < grupos.length; k++) {
+    const g = grupos[k], ss = g.slice(1).map((l, i) => l.base - g[i].base), min = Math.min(...ss); if (g.length < 3) continue;
+    const i = ss.findIndex(s => s > min * 1.2 && s - min > 1.5); if (i >= 0) grupos.splice(k, 1, g.slice(0, i + 1), g.slice(i + 1)), k--;
   }
   // Solo texto horizontal o girado en ángulo recto (el inclinado no se puede reescribir con fiabilidad).
   return grupos.filter(g => g[0].ang % 90 === 0).map(g => armar(nuevoId('b'), g.map(l => l.fila), g[0].ang, oculto));
@@ -152,6 +157,8 @@ function armar(id: string, filas: Fila[], angulo: number, oculto: boolean): Bloq
     if (palabra < (alinear === 'left' || alinear === 'justify' ? u + w - a.x - a.w : w - a.w)) return true;
     return alinear !== 'justify' && a.w > w - 1 && /^[^\p{Ll}]/u.test(t) && !/[,;-]$/.test(filas[i - 1].texto) && palabra < filas[i - 1].derecha - a.x - a.w ? null : false;
   });
+  // Líneas cortas con mucho sitio libre a la derecha, y ninguna sigue en minúscula: una dirección, un membrete, una firma.
+  if (alinear !== 'justify' && filas.length > 1 && w < (Math.min(...filas.map(f => f.derecha)) - u) * 0.6 && !filas.slice(1).some(f => /^\p{Ll}/u.test(f.texto))) corte.fill(true, 1);
   const otros = corte.slice(1).filter(c => c !== null), sueltas = !otros.includes(false);
   let texto = filas[0].texto;
   for (let i = 1; i < filas.length; i++) {

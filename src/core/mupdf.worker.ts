@@ -63,7 +63,7 @@ function redactarZonas(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]) {
   ];
   for (const [que, negro, img, lin, txt] of pasos) {
     const zs = zonas.filter(z => z.que === que); if (!zs.length) continue;
-    if (que === 'todo') quitarTexto(pagina, zs);
+    if (que === 'todo' && quitarTexto(pagina, zs)) escondidos++;
     for (const z of zs) { const a = pagina.createAnnotation('Redact'); a.setRect([z.x, z.y, z.x + z.w, z.y + z.h]); a.update(); }
     pagina.applyRedactions(negro, img, lin, txt);
   }
@@ -71,10 +71,11 @@ function redactarZonas(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]) {
 
 /* Letras que una zona cubre de verdad: cuenta su tinta, no la caja alta de la fuente, que invade las líneas vecinas.
    Devuelve cada trozo con un rectángulo fino en el centro de sus letras, que basta para borrarlas sin tocar otras. */
+let escondidos = 0; // zonas con texto tapado por otro que no se pudo quitar
 interface Cubierto { texto: string; rs: M.Rect[] }
 function letrasCubiertas(pagina: M.PDFPage, zonas: Zona[]): Cubierto[] {
-  const res: Cubierto[] = []; let sigue = false;
-  const soltar = () => { sigue = false; };
+  const res: Cubierto[] = []; let sigue = false, une = false;
+  const soltar = () => { sigue = une = false; };
   const area = (p: number[][]) => Math.abs(p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0)) / 2;
   const recortar = (p: number[][], z: Zona) => { // polígono dentro del rectángulo
     for (const [eje, lim, s] of [[0, z.x, 1], [0, z.x + z.w, -1], [1, z.y, 1], [1, z.y + z.h, -1]]) {
@@ -82,7 +83,7 @@ function letrasCubiertas(pagina: M.PDFPage, zonas: Zona[]): Cubierto[] {
     }
     return p;
   };
-  pagina.toStructuredText('preserve-whitespace,preserve-ligatures,ignore-actualtext').walk({
+  pagina.toStructuredText(LETRAS + ',clip=no').walk({
     onChar(c, o, _f, tam, q) {
       const w = Math.hypot(q[2] - q[0], q[3] - q[1]), h = Math.hypot(q[0] - q[4], q[1] - q[5]); if (w < 0.01 || h < 0.01) return;
       const u = [(q[2] - q[0]) / w, (q[3] - q[1]) / w], v = [(q[0] - q[4]) / h, (q[1] - q[5]) / h], enPunto = (a: number, b: number) => [o[0] + u[0] * a + v[0] * b, o[1] + u[1] * a + v[1] * b];
@@ -93,19 +94,48 @@ function letrasCubiertas(pagina: M.PDFPage, zonas: Zona[]): Cubierto[] {
       const e = normal ? [enPunto(w * 0.35, tam * 0.2), enPunto(w * 0.65, tam * 0.3)] : [[(q[0] + q[6]) / 2 - w * 0.1, (q[1] + q[7]) / 2 - h * 0.1], [(q[0] + q[6]) / 2 + w * 0.1, (q[1] + q[7]) / 2 + h * 0.1]];
       const r: M.Rect = [Math.min(e[0][0], e[1][0]), Math.min(e[0][1], e[1][1]), Math.max(e[0][0], e[1][0]), Math.max(e[0][1], e[1][1])];
       const recta = Math.abs(u[0] * u[1]) < 0.001; // en diagonal, cada letra por separado
-      if (!sigue) res.push({ texto: '', rs: [] }); const act = res[res.length - 1], m = act.rs[act.rs.length - 1]; act.texto += c;
-      if (sigue && recta) act.rs[act.rs.length - 1] = [Math.min(m[0], r[0]), Math.min(m[1], r[1]), Math.max(m[2], r[2]), Math.max(m[3], r[3])]; else act.rs.push(r);
-      sigue = true;
+      if (!sigue) res.push({ texto: '', rs: [] }); const act = res[res.length - 1], m = act.rs[act.rs.length - 1]; act.texto += c; sigue = true;
+      if (!c.trim()) { une = false; return; } // los espacios se dejan: si se borran, MuPDF pierde su ancho y corre el resto de la línea
+      if (une && recta) act.rs[act.rs.length - 1] = [Math.min(m[0], r[0]), Math.min(m[1], r[1]), Math.max(m[2], r[2]), Math.max(m[3], r[3])]; else act.rs.push(r);
+      une = true;
     },
     endLine: soltar
   });
   return res;
 }
-/* Quita el texto de las zonas. Si algo no se puede medir o queda a medias, se borra todo lo que las toque. */
-function quitarTexto(pagina: M.PDFPage, zonas: Zona[]) {
+/* Letras de la página, también las que un recorte esconde (texto más largo que su celda de Excel). */
+const LETRAS = 'preserve-whitespace,preserve-ligatures,ignore-actualtext';
+interface Letra { c: string; x: number; y: number; q: M.Quad }
+function letrasDe(pagina: M.PDFPage, recortadas: boolean): Letra[][] {
+  const r: Letra[][] = []; let l: Letra[] = [];
+  pagina.toStructuredText(LETRAS + (recortadas ? ',clip=no' : '')).walk({ onChar(c, o, _f, _t, q) { if (c.trim()) l.push({ c, x: o[0], y: o[1], q }); }, endLine() { if (l.length) r.push(l); l = []; } });
+  if (l.length) r.push(l); return r;
+}
+/* Quita el texto de las zonas. Si algo no se puede medir o queda a medias, se borra todo lo que las toque.
+   Devuelve true si junto a lo borrado queda texto escondido que no se puede quitar sin tocar otro visible. */
+function quitarTexto(pagina: M.PDFPage, zonas: Zona[]): boolean {
   const N = mupdf.PDFPage, aplicar = (rs: M.Rect[]) => { for (const r of rs) { const a = pagina.createAnnotation('Redact'); a.setRect(r); a.update(); } if (rs.length) pagina.applyRedactions(false, N.REDACT_IMAGE_NONE, N.REDACT_LINE_ART_NONE, N.REDACT_TEXT_REMOVE); };
-  try { aplicar(letrasCubiertas(pagina, zonas).flatMap(c => c.rs)); if (!letrasCubiertas(pagina, zonas).some(c => c.texto.trim())) return; } catch { /* sigue abajo */ }
-  aplicar(zonas.map(z => [z.x, z.y, z.x + z.w, z.y + z.h]));
+  let queda = false;
+  try {
+    const cs = letrasCubiertas(pagina, zonas), rs = cs.flatMap(c => c.rs), cubiertas = [...cs.map(c => c.texto).join('')].filter(c => c.trim()).length;
+    const clave = (l: Letra) => `${l.c}|${Math.round(l.x * 5)}|${Math.round(l.y * 5)}`, lineas = letrasDe(pagina, true), antes = lineas.flat().length;
+    const vistas = letrasDe(pagina, false).flat(), ve = new Set(vistas.map(clave)), dentro = (l: Letra) => { const x = (l.q[0] + l.q[2] + l.q[4] + l.q[6]) / 4; return rs.some(r => x > r[0] - 1 && x < r[2] + 1 && l.y > r[1] - 1 && l.y < r[3] + Math.abs(l.q[5] - l.q[1])); };
+    // Lo escondido que sigue a lo marcado, en su misma línea, es del mismo dato: también se borra.
+    const ocultas: M.Rect[] = [];
+    if (antes > vistas.length) for (const l of lineas) {
+      const marca = l.map(dentro), tapada = l.map(x => !ve.has(clave(x)));
+      for (const paso of [1, -1]) for (let i = paso > 0 ? 1 : l.length - 2; i >= 0 && i < l.length; i += paso) {
+        if (marca[i] || !marca[i - paso] || !tapada[i]) continue; marca[i] = true;
+        const { q } = l[i], cx = (q[0] + q[2] + q[4] + q[6]) / 4, cy = (q[1] + q[3] + q[5] + q[7]) / 4, b = [Math.min(q[0], q[2], q[4], q[6]), Math.min(q[1], q[3], q[5], q[7]), Math.max(q[0], q[2], q[4], q[6]), Math.max(q[1], q[3], q[5], q[7])];
+        if (vistas.some(v => Math.min(v.q[0], v.q[4]) < b[2] && Math.max(v.q[2], v.q[6]) > b[0] && Math.min(v.q[1], v.q[3]) < b[3] && Math.max(v.q[5], v.q[7]) > b[1])) { queda = true; continue; }
+        ocultas.push([cx - 0.2, cy - 0.2, cx + 0.2, cy + 0.2]);
+      }
+    }
+    aplicar([...rs, ...ocultas]);
+    // Se cuentan las letras: medir otra vez por posición engaña, porque al borrar el resto de la línea puede correrse hacia la zona.
+    if (letrasDe(pagina, true).flat().length <= antes - cubiertas - ocultas.length) return queda;
+  } catch { /* sigue abajo */ }
+  aplicar(zonas.map(z => [z.x, z.y, z.x + z.w, z.y + z.h])); return queda;
 }
 
 const llano = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -183,7 +213,7 @@ function borrarSensible(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]): s
   for (const s of partes) {
     if (!s.isStream()) continue;
     const b = s.readStream().asUint8Array(); let t = ''; for (let i = 0; i < b.length; i += 8192) t += String.fromCharCode(...b.subarray(i, i + 8192));
-    const u = t.replace(/\/(ActualText|Alt)\s*(<[0-9A-Fa-f\s]*>|\((?:\\[\s\S]|[^\\()])*\))/g, '');
+    const u = t.replace(/\/(ActualText|Alt|E)\s*(<[0-9A-Fa-f\s]*>|\((?:\\[\s\S]|[^\\()])*\))/g, '');
     if (u !== t) s.writeStream(Uint8Array.from(u, ch => ch.charCodeAt(0)));
   }
   return dichos;
@@ -280,12 +310,12 @@ function atender(p: Pedido): unknown {
     }
     case 'borrar': {
       const doc = mupdf.Document.openDocument(p.bytes, 'application/pdf').asPDF()!;
-      let parciales = 0; const dichos = [...p.dichos];
+      escondidos = 0; let parciales = 0; const dichos = [...p.dichos];
       for (const [i, zs] of Object.entries(p.zonas)) { const pag = doc.loadPage(+i) as M.PDFPage; dichos.push(...borrarSensible(doc, pag, zs)); parciales += dibujosEnParte(pag, zs); pag.destroy(); }
       limpiarRepetidos(doc, pistas(dichos)); const adjuntos = quitarAdjuntos(doc);
       const raiz = doc.getTrailer().get('Root'); raiz.delete('StructTreeRoot'); raiz.delete('MarkInfo'); // la estructura de accesibilidad repite el texto
       const out = doc.saveToBuffer('garbage=compact,compress=yes').asUint8Array().slice(); doc.destroy();
-      return { bytes: out, parciales, adjuntos };
+      return { bytes: out, parciales, adjuntos, escondidos };
     }
     case 'leer': { const doc = abrir(p.id), pag = doc.loadPage(p.indice), r = textosDeZonas(pag, p.zonas); pag.destroy(); doc.destroy(); return r; }
     case 'comprimir': {

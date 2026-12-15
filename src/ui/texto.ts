@@ -17,6 +17,8 @@ export function anchoTexto(texto: string, e: EstiloTexto): number {
   ctx ??= document.createElement('canvas').getContext('2d'); ctx!.font = fuenteCanvas(e); (ctx as any).fontKerning = 'none';
   return Math.max(0, ...texto.split('\n').map(t => ctx!.measureText(t).width));
 }
+/** Tiene una palabra mucho más ancha que el cuadro: en pantalla se corta igual que al guardar. */
+export const palabraLarga = (o: Pick<ObjTexto, 'texto' | 'estilo' | 'w'>) => o.texto.split(/\s+/).some(p => p.length > 20 && anchoTexto(p, o.estilo) > o.w * 1.3);
 export function altoTexto(o: Pick<ObjTexto, 'texto' | 'estilo' | 'w'>): number {
   ctx ??= document.createElement('canvas').getContext('2d');
   const e = o.estilo; ctx!.font = fuenteCanvas(e); (ctx as any).fontKerning = 'none';

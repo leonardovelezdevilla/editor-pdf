@@ -131,11 +131,15 @@ export function repartirTexto(texto: string, medir: (s: string) => number, ancho
   for (let i = 0; i < ls.length; i += lineas) r.push(ls.slice(i, i + lineas).map((l, k, t) => l.t + (k === t.length - 1 ? '' : l.sigue ? ' ' : '\n')).join(''));
   return r;
 }
+/** Una palabra mucho más ancha que el cuadro (un enlace largo), en trozos que caben. */
+export function cortarPalabra(p: string, medir: (s: string) => number, ancho: number): string[] {
+  const r: string[] = []; let t = ''; for (const c of p) { if (t && medir(t + c) > ancho) { r.push(t); t = ''; } t += c; } return [...r, t];
+}
 /** sigue: la línea se cortó por falta de sitio (solo esas se justifican). */
 function partirLineas(texto: string, medir: (s: string) => number, ancho: number): { t: string; sigue: boolean }[] {
   const out: { t: string; sigue: boolean }[] = [];
   for (const parrafo of texto.split('\n')) {
-    const palabras = parrafo.split(/(\s+)/); let linea = '';
+    const palabras = parrafo.split(/(\s+)/).flatMap(p => (p.length > 20 && medir(p) > ancho * 1.3 ? cortarPalabra(p, medir, ancho) : [p])); let linea = '';
     for (const p of palabras) {
       const prueba = linea + p;
       if (linea && medir(prueba.trimEnd()) > ancho + 0.5 && p.trim()) { out.push({ t: linea.trimEnd(), sigue: true }); linea = p.trimStart(); }
@@ -470,6 +474,7 @@ export async function exportarDocumento(d: Documento): Promise<Resultado> {
       for (const f of fuera) { dichos.push(...f.textos); const a = f.archivo && archivo(f.archivo); if (a) dichos.push(...await leerZonas(a.id, a.bytes, f.indice, f.zonas.map(z => ({ ...z, que: 'todo' })))); }
       const r = await borrarZonas(bytes, sensibles, dichos); bytes = r.bytes;
       if (r.adjuntos) avisos.add(`Se quit${r.adjuntos === 1 ? 'ó 1 archivo adjunto' : `aron ${r.adjuntos} archivos adjuntos`} del PDF, porque podía${r.adjuntos === 1 ? '' : 'n'} repetir los datos borrados.`);
+      if (r.escondidos) avisos.add('Junto a lo borrado sigue texto escondido detrás de otra celda, que no se ve pero se puede copiar. Deshaz, marca también la celda de al lado y guarda otra vez.');
       if (r.parciales) avisos.add('Un dibujo o logotipo quedó cubierto solo en parte, y su trazo completo sigue dentro del archivo. Si también es un dato sensible, marca una zona que lo cubra entero y guarda otra vez.');
     }
     catch { if (haySensibles) throw new ErrorExportar('Este equipo no puede cargar el motor que borra datos sensibles, así que no se guardó nada: solo quedarían tapados. Quita las zonas marcadas o guarda desde otro equipo.'); avisos.add('No se pudo revisar si el índice o las propiedades del PDF repiten los datos de las páginas que quitaste.'); }

@@ -18,6 +18,7 @@ import { normalizar, paginaPdf, renderizar } from '../core/pdf';
 import { cargarFuente } from '../core/fuentes';
 import { conTam, bajoZona } from '../core/geometria';
 import type { Obj, ObjTexto, Pagina, Quitar } from '../core/tipos';
+import { conPaginas } from '../core/tipos';
 
 const nombreCon = (nombre: string, fin: string) => (nombre || 'documento.pdf').replace(/(\.pdf)?$/i, fin);
 const mensaje = (e: unknown, otro: string) => (e instanceof ErrorExportar || e instanceof ErrorGuardar ? e.message : otro);
@@ -100,7 +101,7 @@ export function DividirDialogo() {
     try {
       for (const [i, ns] of partes.entries()) {
         setVa(i + 1); const ids = new Set(ns.map(n => d.paginas[n - 1].id));
-        const { bytes, avisos: av } = await exportarDocumento({ ...d, paginas: d.paginas.filter(p => ids.has(p.id)) }); if (parar.current) return; av.forEach(a => avisos.add(a));
+        const { bytes, avisos: av } = await exportarDocumento(conPaginas(d, d.paginas.filter(p => ids.has(p.id)))); if (parar.current) return; av.forEach(a => avisos.add(a));
         let nombre = `${base}-${ns[0]}${ns.length > 1 ? `-${ns[ns.length - 1]}` : ''}`; if (salida.some(x => x.nombre === `${nombre}.pdf`)) nombre += `-${i + 1}`;
         salida.push({ nombre: `${nombre}.pdf`, bytes });
       }

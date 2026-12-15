@@ -465,6 +465,8 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
       // Con «Editar», un clic (sin arrastrar) en un texto ya elegido abre la escritura.
       const escribir = h === 'editar' && o.tipo === 'texto' && !t.dataset.asa && seleccion.length === 1 && seleccion[0] === id;
       e.preventDefault();
+      const van = doc.objetos.filter(x => (t.dataset.asa ? x.id === id : ids.includes(x.id)));
+      if (van.some(x => bajoZona(x, zonas))) { if (escribir) ed.setEditando(id); return; }
       setArr({ k: 'mover', x0: pt.x, y0: pt.y, orig: new Map(doc.objetos.filter(x => (t.dataset.asa ? x.id === id : ids.includes(x.id))).map(x => [x.id, x])), movido: false, asa: t.dataset.asa, escribir: escribir ? id : undefined });
       capa.current!.setPointerCapture(e.pointerId);
       return;

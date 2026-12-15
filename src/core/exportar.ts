@@ -10,7 +10,7 @@ import { archivo } from './pdf';
 import { recurso, recortarImagen } from './recursos';
 import { rotar } from './geometria';
 import { cerrarLimpio, copiarPaginas, aislar, reordenar } from './ensamblar';
-import { aplanar, borrarZonas, redactarArchivo, estadoMotor, iniciarMotor, type Zona } from './motor';
+import { aplanar, borrarZonas, leerZonas, redactarArchivo, estadoMotor, iniciarMotor, type Zona } from './motor';
 import fontkit from '@pdf-lib/fontkit';
 import { ALFABETOS, bytesRespaldo, defFuente, bytesFuente, cargarFuente, familiaCss, type Variante } from './fuentes';
 
@@ -463,13 +463,17 @@ export async function exportarDocumento(d: Documento): Promise<Resultado> {
     const zs = d.quitar.filter(q => q.pagina === p.id && q.que === 'todo'); if (!zs.length) return;
     sensibles[i] = zs.map(({ x, y, w, h }) => ({ que: 'todo', ...(p.giro === 90 ? { x: p.alto - y - h, y: x, w: h, h: w } : p.giro === 180 ? { x: p.ancho - x - w, y: p.alto - y - h, w, h } : p.giro === 270 ? { x: y, y: p.ancho - x - w, w: h, h: w } : { x, y, w, h }) }));
   });
-  if (Object.keys(sensibles).length) {
+  const haySensibles = Object.keys(sensibles).length > 0, fuera = d.marcadasFuera ?? [];
+  if (haySensibles || fuera.length) {
     try {
-      const r = await borrarZonas(bytes, sensibles); bytes = r.bytes;
+      const dichos: string[] = [];
+      for (const f of fuera) { dichos.push(...f.textos); const a = f.archivo && archivo(f.archivo); if (a) dichos.push(...await leerZonas(a.id, a.bytes, f.indice, f.zonas.map(z => ({ ...z, que: 'todo' })))); }
+      const r = await borrarZonas(bytes, sensibles, dichos); bytes = r.bytes;
+      if (r.adjuntos) avisos.add(`Se quit${r.adjuntos === 1 ? 'ó 1 archivo adjunto' : `aron ${r.adjuntos} archivos adjuntos`} del PDF, porque podía${r.adjuntos === 1 ? '' : 'n'} repetir los datos borrados.`);
       if (r.parciales) avisos.add('Un dibujo o logotipo quedó cubierto solo en parte, y su trazo completo sigue dentro del archivo. Si también es un dato sensible, marca una zona que lo cubra entero y guarda otra vez.');
     }
-    catch { throw new ErrorExportar('Este equipo no puede cargar el motor que borra datos sensibles, así que no se guardó nada: solo quedarían tapados. Quita las zonas marcadas o guarda desde otro equipo.'); }
-    avisos.add('Datos borrados. Si se repetían en el índice o en las propiedades del PDF, también se quitaron. Revisa el nombre del archivo y las demás páginas.');
+    catch { if (haySensibles) throw new ErrorExportar('Este equipo no puede cargar el motor que borra datos sensibles, así que no se guardó nada: solo quedarían tapados. Quita las zonas marcadas o guarda desde otro equipo.'); avisos.add('No se pudo revisar si el índice o las propiedades del PDF repiten los datos de las páginas que quitaste.'); }
+    if (haySensibles) avisos.add('Datos borrados. Si se repetían en el índice o en las propiedades del PDF, también se quitaron. Revisa el nombre del archivo y las demás páginas.');
   }
   return { bytes, avisos: [...avisos] };
 }

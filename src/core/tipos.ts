@@ -64,6 +64,17 @@ export interface Documento {
   objetos: Obj[];
   quitar: Quitar[];
   formulario: Record<string, string | boolean>;
+  /** Datos marcados para borrar en páginas que ya no están: el índice y las propiedades del PDF podrían repetirlos. */
+  marcadasFuera?: { archivo: string; indice: number; zonas: Rect[]; textos: string[] }[];
+}
+/** El documento solo con esas páginas, sin olvidar lo que estaba marcado como sensible en las demás. */
+export function conPaginas(d: Documento, paginas: Pagina[]): Documento {
+  const van = new Set(paginas.map(p => p.id)), fuera = d.paginas.flatMap(p => {
+    const zs = van.has(p.id) ? [] : d.quitar.filter(q => q.pagina === p.id && q.que === 'todo'); if (!zs.length) return [];
+    const textos = d.objetos.flatMap(o => (o.tipo === 'texto' && o.pagina === p.id && zs.some(z => z.x < o.x + o.w && z.x + z.w > o.x && z.y < o.y + o.h && z.y + z.h > o.y) ? [o.texto] : []));
+    return [{ ...(p.origen.tipo === 'pdf' ? { archivo: p.origen.archivo, indice: p.origen.indice } : { archivo: '', indice: 0 }), zonas: zs.map(({ x, y, w, h }) => ({ x, y, w, h })), textos }];
+  });
+  return { ...d, paginas, ...(fuera.length ? { marcadasFuera: [...(d.marcadasFuera ?? []), ...fuera] } : {}) };
 }
 
 export type Herramienta =

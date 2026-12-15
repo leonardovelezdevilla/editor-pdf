@@ -1,5 +1,5 @@
 /* Estado del documento con historial (deshacer/rehacer). Cada acción produce un documento nuevo. */
-import type { Documento, Obj, Pagina, Quitar } from './tipos';
+import { conPaginas, type Documento, type Obj, type Pagina, type Quitar } from './tipos';
 
 /** base: documento antes de una serie de cambios sin historial (un arrastre), para deshacerla en un solo paso. */
 export interface Estado { doc: Documento; pasado: Documento[]; futuro: Documento[]; version: number; base: Documento | null }
@@ -77,7 +77,7 @@ export function reductor(e: Estado, a: Accion): Estado {
     case 'paginas': {
       const vivas = new Set(a.paginas.map(p => p.id));
       const objetos = (a.objetos ?? d.objetos).filter(o => vivas.has(o.pagina));
-      return conHistorial(e, { ...d, paginas: a.paginas, objetos, quitar: (a.quitar ?? d.quitar).filter(q => vivas.has(q.pagina)) });
+      return conHistorial(e, { ...conPaginas(d, a.paginas), objetos, quitar: (a.quitar ?? d.quitar).filter(q => vivas.has(q.pagina)) });
     }
     case 'formulario': {
       const doc = { ...d, formulario: { ...d.formulario, [a.nombre]: a.valor } };

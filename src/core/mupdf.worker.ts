@@ -59,45 +59,109 @@ function redactarZonas(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]) {
     ['texto', false, mupdf.PDFPage.REDACT_IMAGE_NONE, mupdf.PDFPage.REDACT_LINE_ART_NONE, mupdf.PDFPage.REDACT_TEXT_REMOVE],
     // Si no se pudo aislar (imagen dentro de un grupo), se borran solo sus píxeles para no llevarse un fondo.
     ['imagen', false, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_NONE, mupdf.PDFPage.REDACT_TEXT_NONE],
-    ['todo', true, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, mupdf.PDFPage.REDACT_TEXT_REMOVE]
+    ['todo', true, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, mupdf.PDFPage.REDACT_TEXT_NONE]
   ];
   for (const [que, negro, img, lin, txt] of pasos) {
     const zs = zonas.filter(z => z.que === que); if (!zs.length) continue;
+    if (que === 'todo') quitarTexto(pagina, zs);
     for (const z of zs) { const a = pagina.createAnnotation('Redact'); a.setRect([z.x, z.y, z.x + z.w, z.y + z.h]); a.update(); }
     pagina.applyRedactions(negro, img, lin, txt);
   }
 }
 
-/* Lo que se lee dentro de las zonas, antes de borrarlo: frases y números largos, para buscarlos donde el PDF los repite. */
-const llano = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
-function textoEnZonas(pagina: M.PDFPage, zonas: Zona[]): string[] {
-  const r = new Set<string>(); let l = ''; const soltar = () => { const t = llano(l); l = ''; if (t.length >= 4) r.add(t); for (const n of t.match(/[\w.-]*\d[\w.-]*/g) ?? []) if (n.replace(/\D/g, '').length >= 5) r.add(n.replace(/[.-]+$/, '')); };
-  try {
-    pagina.toStructuredText('preserve-whitespace').walk({
-      onChar(c, _o, _f, _t, q) { const x = (q[0] + q[2] + q[4] + q[6]) / 4, y = (q[1] + q[3] + q[5] + q[7]) / 4; if (zonas.some(z => x > z.x && x < z.x + z.w && y > z.y && y < z.y + z.h)) l += c; else if (l) soltar(); },
-      endLine: soltar
-    });
-  } catch { /* página sin texto legible */ }
+/* Letras que una zona cubre de verdad: cuenta su tinta, no la caja alta de la fuente, que invade las líneas vecinas.
+   Devuelve cada trozo con un rectángulo fino en el centro de sus letras, que basta para borrarlas sin tocar otras. */
+interface Cubierto { texto: string; rs: M.Rect[] }
+function letrasCubiertas(pagina: M.PDFPage, zonas: Zona[]): Cubierto[] {
+  const res: Cubierto[] = []; let sigue = false;
+  const soltar = () => { sigue = false; };
+  const area = (p: number[][]) => Math.abs(p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0)) / 2;
+  const recortar = (p: number[][], z: Zona) => { // polígono dentro del rectángulo
+    for (const [eje, lim, s] of [[0, z.x, 1], [0, z.x + z.w, -1], [1, z.y, 1], [1, z.y + z.h, -1]]) {
+      const q: number[][] = []; p.forEach((a, i) => { const b = p[(i + 1) % p.length], da = (a[eje] - lim) * s, db = (b[eje] - lim) * s; if (da >= 0) q.push(a); if (da * db < 0) { const t = da / (da - db); q.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); } }); p = q; if (!p.length) break;
+    }
+    return p;
+  };
+  pagina.toStructuredText('preserve-whitespace,preserve-ligatures,ignore-actualtext').walk({
+    onChar(c, o, _f, tam, q) {
+      const w = Math.hypot(q[2] - q[0], q[3] - q[1]), h = Math.hypot(q[0] - q[4], q[1] - q[5]); if (w < 0.01 || h < 0.01) return;
+      const u = [(q[2] - q[0]) / w, (q[3] - q[1]) / w], v = [(q[0] - q[4]) / h, (q[1] - q[5]) / h], enPunto = (a: number, b: number) => [o[0] + u[0] * a + v[0] * b, o[1] + u[1] * a + v[1] * b];
+      const cae = ((o[0] - q[4]) * v[0] + (o[1] - q[5]) * v[1]) / h, normal = cae > 0.02 && cae < 0.6; // letra apoyada en su línea base; si no (texto vertical), vale su caja
+      const alta = /[\p{Lu}\p{N}bdfhijklt()[\]{}/|%&$¿¡!?"'ñáéíóúü]/u.test(c) ? (/[ÁÉÍÓÚÑÜ]/.test(c) ? 0.92 : 0.74) : 0.55, baja = /[gjpqy,;()[\]{}|Qç]/.test(c) ? 0.21 : 0;
+      const tinta = normal ? [enPunto(0, -baja * tam), enPunto(w, -baja * tam), enPunto(w, alta * tam), enPunto(0, alta * tam)] : [[q[0], q[1]], [q[2], q[3]], [q[6], q[7]], [q[4], q[5]]];
+      const cubre = zonas.reduce((s, z) => Math.max(s, area(recortar(tinta, z))), 0) / Math.max(0.01, area(tinta)); if (cubre < 0.12) { soltar(); return; }
+      const e = normal ? [enPunto(w * 0.35, tam * 0.2), enPunto(w * 0.65, tam * 0.3)] : [[(q[0] + q[6]) / 2 - w * 0.1, (q[1] + q[7]) / 2 - h * 0.1], [(q[0] + q[6]) / 2 + w * 0.1, (q[1] + q[7]) / 2 + h * 0.1]];
+      const r: M.Rect = [Math.min(e[0][0], e[1][0]), Math.min(e[0][1], e[1][1]), Math.max(e[0][0], e[1][0]), Math.max(e[0][1], e[1][1])];
+      const recta = Math.abs(u[0] * u[1]) < 0.001; // en diagonal, cada letra por separado
+      if (!sigue) res.push({ texto: '', rs: [] }); const act = res[res.length - 1], m = act.rs[act.rs.length - 1]; act.texto += c;
+      if (sigue && recta) act.rs[act.rs.length - 1] = [Math.min(m[0], r[0]), Math.min(m[1], r[1]), Math.max(m[2], r[2]), Math.max(m[3], r[3])]; else act.rs.push(r);
+      sigue = true;
+    },
+    endLine: soltar
+  });
+  return res;
+}
+/* Quita el texto de las zonas. Si algo no se puede medir o queda a medias, se borra todo lo que las toque. */
+function quitarTexto(pagina: M.PDFPage, zonas: Zona[]) {
+  const N = mupdf.PDFPage, aplicar = (rs: M.Rect[]) => { for (const r of rs) { const a = pagina.createAnnotation('Redact'); a.setRect(r); a.update(); } if (rs.length) pagina.applyRedactions(false, N.REDACT_IMAGE_NONE, N.REDACT_LINE_ART_NONE, N.REDACT_TEXT_REMOVE); };
+  try { aplicar(letrasCubiertas(pagina, zonas).flatMap(c => c.rs)); if (!letrasCubiertas(pagina, zonas).some(c => c.texto.trim())) return; } catch { /* sigue abajo */ }
+  aplicar(zonas.map(z => [z.x, z.y, z.x + z.w, z.y + z.h]));
+}
+
+const llano = (t: string) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const palabras = (t: string): string[] => t.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+/* De lo marcado, lo que identifica: la frase entera, lo que sigue a «:», los nombres (dos o más palabras con mayúscula) y los números largos. */
+function pistas(textos: string[]): string[] {
+  const r = new Set<string>(), poner = (ps: string[]) => { const t = llano(ps.join(' ')); if (t.length >= 4 && !/^\d{1,4}$/.test(t)) r.add(t); };
+  for (const t of textos) {
+    const ps = palabras(t); poner(ps); for (const x of t.split(':').slice(1)) poner(palabras(x));
+    const nombres = ps.filter(p => !/^(de|del|la|las|los|el|y|e|da|do|dos)$/i.test(p));
+    nombres.forEach((p, i) => { const s = nombres[i + 1]; if (s && /^\p{Lu}\p{L}+/u.test(p) && /^\p{Lu}\p{L}+/u.test(s)) { const a = (ps as string[]).indexOf(p), b = (ps as string[]).indexOf(s, a); poner(ps.slice(a, b + 1)); } });
+    for (const n of t.match(/\d[\d .-]*\d/g) ?? []) { const d = n.replace(/\D/g, ''); if (d.length >= 5) r.add('#' + d); }
+  }
   return [...r];
 }
 /* El índice y las propiedades del documento suelen repetir títulos y nombres. */
 function limpiarRepetidos(doc: M.PDFDocument, dichos: string[]) {
-  if (!dichos.length) return; const repite = (t: string) => { const x = llano(t); return dichos.some(d => x.includes(d)); };
+  if (!dichos.length) return;
+  const repite = (t: string) => { const x = ` ${palabras(llano(t)).join(' ')} `, ns = (t.match(/\d[\d .-]*\d/g) ?? []).map(n => n.replace(/\D/g, '')); return dichos.some(d => (d[0] === '#' ? ns.some(n => n.includes(d.slice(1))) : x.includes(` ${d} `))); };
   const raiz = doc.getTrailer().get('Root'), info = doc.getTrailer().get('Info'), visto = new Set<number>();
   const rama = (o: M.PDFObject) => { for (let n = o; n.isDictionary() && !(n.isIndirect() && visto.has(n.asIndirect())); n = n.get('Next')) { if (n.isIndirect()) visto.add(n.asIndirect()); const t = n.get('Title'); if (t.isString() && repite(t.asString())) n.put('Title', doc.newString('(borrado)')); rama(n.get('First')); } };
   try { rama(raiz.get('Outlines').get('First')); } catch { /* índice mal formado */ }
   if (info.isDictionary()) { const ks: string[] = []; info.forEach((v, k) => { if (v.isString() && repite(v.asString())) ks.push(String(k)); }); ks.forEach(k => info.delete(k)); }
   const xmp = raiz.get('Metadata'); if (xmp.isStream()) { const t = new TextDecoder().decode(xmp.readStream().asUint8Array()).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)); if (repite(t) || repite(t.replace(/<[^>]*>/g, ' '))) raiz.delete('Metadata'); }
 }
+/* Los archivos adjuntos y el formulario XFA pueden repetir los datos y no se pueden revisar por dentro: se quitan. Devuelve cuántos adjuntos había. */
+function quitarAdjuntos(doc: M.PDFDocument): number {
+  const raiz = doc.getTrailer().get('Root'), form = raiz.get('AcroForm'); if (form.isDictionary()) form.delete('XFA');
+  let n = 0; const contar = (o: M.PDFObject, h = 0) => { if (!o.isDictionary() || h > 20) return; const ns = o.get('Names'), ks = o.get('Kids'); if (ns.isArray()) n += Math.floor(ns.length / 2); if (ks.isArray()) for (let i = 0; i < ks.length; i++) contar(ks.get(i), h + 1); };
+  const nombres = raiz.get('Names'); if (nombres.isDictionary()) { contar(nombres.get('EmbeddedFiles')); nombres.delete('EmbeddedFiles'); }
+  const suelto = raiz.get('AF').isArray(); raiz.delete('AF'); raiz.delete('Collection');
+  for (let i = 0; i < doc.countPages(); i++) {
+    const pag = doc.loadPage(i) as M.PDFPage; pag.getObject().delete('AF');
+    for (const a of [...pag.getAnnotations()]) if (a.getType() === 'FileAttachment') { pag.deleteAnnotation(a); n++; }
+    pag.destroy();
+  }
+  return n || (suelto ? 1 : 0);
+}
+
+/* Todo lo que se lee en las zonas: texto y valores de los campos. */
+function textosDeZonas(pagina: M.PDFPage, zonas: Zona[]): string[] {
+  const r: string[] = []; try { r.push(...letrasCubiertas(pagina, zonas).map(c => c.texto)); } catch { /* sin texto legible */ }
+  for (const w of pagina.getWidgets()) { const b = w.getBounds(); if (zonas.some(z => b[0] < z.x + z.w - 0.5 && b[2] > z.x + 0.5 && b[1] < z.y + z.h - 1 && b[3] > z.y + 1)) try { const v = w.getObject().getInheritable('V'); if (v.isString()) r.push(v.asString()); } catch { /* sin valor */ } }
+  return r.filter(t => t.trim());
+}
 
 /* Borra todo lo que toca las zonas: campos (con su valor), comentarios, texto, píxeles y textos alternativos. */
-function borrarSensible(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]) {
-  const toca = (b: M.Rect) => zonas.some(z => b[0] < z.x + z.w && b[2] > z.x && b[1] < z.y + z.h && b[3] > z.y);
-  const dichos = textoEnZonas(pagina, zonas);
+function borrarSensible(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]): string[] {
+  // Rozar un campo o un comentario vecino no es marcarlo.
+  const toca = (b: M.Rect) => zonas.some(z => Math.min(b[2], z.x + z.w) - Math.max(b[0], z.x) > 0.5 && Math.min(b[3], z.y + z.h) - Math.max(b[1], z.y) > Math.min(b[3] - b[1], z.h) * 0.12);
+  const dichos = textosDeZonas(pagina, zonas);
   for (const w of [...pagina.getWidgets()]) { // copia: al borrar, la lista original se acorta y se saltaría uno de cada dos
     if (!toca(w.getBounds())) continue;
     let c = w.getObject();
     for (let n = 0; n < 8 && c.isDictionary(); n++) { const padre = c.get('Parent'); for (const k of ['V', 'DV', 'RV', 'AP', 'MK', 'TU', 'Opt', 'I']) c.delete(k); if (!c.get('T').isNull() || !padre.isDictionary()) break; c = padre; }
+    const hijos = c.get('Kids'); if (hijos.isArray()) for (let i = 0; i < hijos.length; i++) for (const k of ['V', 'AP', 'MK']) hijos.get(i).delete(k); // otras casillas del mismo campo muestran el mismo valor
     pagina.deleteAnnotation(w);
   }
   // Comentarios: los que tocan la zona y, con ellos, sus respuestas (que conservarían dentro el comentario borrado).
@@ -106,7 +170,6 @@ function borrarSensible(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]) {
   for (let antes = -1; antes !== fuera.size;) { antes = fuera.size; const ns = new Set([...fuera].map(a => num(a.getObject())).filter(n => n > 0)); for (const a of notas) if (!fuera.has(a) && ns.has(num(a.getObject().get('IRT')))) fuera.add(a); }
   for (const a of fuera) pagina.deleteAnnotation(a);
   redactar(doc, pagina, zonas);
-  limpiarRepetidos(doc, dichos);
   const obj = pagina.getObject(); obj.delete('Thumb'); obj.delete('PieceInfo');
   // «ActualText» y «Alt» guardan el mismo texto junto al contenido.
   const quitarAlt = (d: M.PDFObject) => { if (d.isDictionary()) { d.delete('ActualText'); d.delete('Alt'); d.delete('E'); } };
@@ -123,6 +186,7 @@ function borrarSensible(doc: M.PDFDocument, pagina: M.PDFPage, zonas: Zona[]) {
     const u = t.replace(/\/(ActualText|Alt)\s*(<[0-9A-Fa-f\s]*>|\((?:\\[\s\S]|[^\\()])*\))/g, '');
     if (u !== t) s.writeStream(Uint8Array.from(u, ch => ch.charCodeAt(0)));
   }
+  return dichos;
 }
 
 /* Dibujos complejos (logotipos, letras hechas con curvas) que una zona cubre solo en parte: su trazo sigue en el archivo.
@@ -178,7 +242,8 @@ type Pedido =
   | { op: 'imagenes'; id: string; indice: number }
   | { op: 'previa'; id: string; indice: number; zonas: Zona[]; escala: number }
   | { op: 'redactar'; id: string; zonas: Record<number, Zona[]> }
-  | { op: 'borrar'; bytes: Uint8Array; zonas: Record<number, Zona[]> }
+  | { op: 'borrar'; bytes: Uint8Array; zonas: Record<number, Zona[]>; dichos: string[] }
+  | { op: 'leer'; id: string; indice: number; zonas: Zona[] }
   | { op: 'comprimir'; bytes: Uint8Array; ppp: number }
   | { op: 'aplanar'; bytes: Uint8Array; anotaciones: boolean; campos: boolean }
   | { op: 'cifrar'; bytes: Uint8Array; usuario: string; propietario: string }
@@ -215,12 +280,14 @@ function atender(p: Pedido): unknown {
     }
     case 'borrar': {
       const doc = mupdf.Document.openDocument(p.bytes, 'application/pdf').asPDF()!;
-      let parciales = 0;
-      for (const [i, zs] of Object.entries(p.zonas)) { const pag = doc.loadPage(+i) as M.PDFPage; borrarSensible(doc, pag, zs); parciales += dibujosEnParte(pag, zs); pag.destroy(); }
+      let parciales = 0; const dichos = [...p.dichos];
+      for (const [i, zs] of Object.entries(p.zonas)) { const pag = doc.loadPage(+i) as M.PDFPage; dichos.push(...borrarSensible(doc, pag, zs)); parciales += dibujosEnParte(pag, zs); pag.destroy(); }
+      limpiarRepetidos(doc, pistas(dichos)); const adjuntos = quitarAdjuntos(doc);
       const raiz = doc.getTrailer().get('Root'); raiz.delete('StructTreeRoot'); raiz.delete('MarkInfo'); // la estructura de accesibilidad repite el texto
       const out = doc.saveToBuffer('garbage=compact,compress=yes').asUint8Array().slice(); doc.destroy();
-      return { bytes: out, parciales };
+      return { bytes: out, parciales, adjuntos };
     }
+    case 'leer': { const doc = abrir(p.id), pag = doc.loadPage(p.indice), r = textosDeZonas(pag, p.zonas); pag.destroy(); doc.destroy(); return r; }
     case 'comprimir': {
       const doc = mupdf.Document.openDocument(p.bytes, 'application/pdf').asPDF()!;
       if (p.ppp) reducirImagenes(doc, p.ppp);

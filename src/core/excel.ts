@@ -1,8 +1,8 @@
 /* Pasa las tablas de un PDF a un libro de Excel: una hoja por página, con los números como números. */
 import { Util } from 'pdfjs-dist';
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
-import { aMarco, paginaPdf } from './pdf';
-import { claveCampo, interlinea } from './exportar';
+import { abrirPdf, aMarco, olvidarArchivo, paginaPdf } from './pdf';
+import { claveCampo, exportarDocumento, interlinea } from './exportar';
 import { camposDe } from '../ui/Formulario';
 import { crearZip } from './zip';
 import type { Documento } from './tipos';
@@ -61,6 +61,10 @@ const xml = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\uf
 const letra = (n: number): string => (n >= 26 ? letra(Math.floor(n / 26) - 1) : '') + String.fromCharCode(65 + n % 26);
 
 export async function aExcel(d: Documento, paginas: number[]): Promise<{ blob: Blob; filas: number }> {
+  if (d.quitar.some(q => q.que === 'todo')) { // con datos sensibles marcados, se lee el PDF con ellos ya borrados
+    const { bytes } = await exportarDocumento(d), { archivo: a, paginas: ps } = await abrirPdf(bytes, d.nombre);
+    try { return await aExcel({ nombre: d.nombre, paginas: ps, objetos: [], quitar: [], formulario: {} }, paginas); } finally { olvidarArchivo(a.id); }
+  }
   const hojas: { nombre: string; xml: string }[] = []; let total = 0;
   for (const i of paginas) {
     const filas = await filasDe(d, i); if (!filas.length) continue; const cols = columnas(filas), ancho: number[] = [];

@@ -2,7 +2,7 @@
 import { flushSync } from 'react-dom';
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { reductor, estadoInicial, docVacio, type Accion, type Estado } from '../core/estado';
-import { ESTILO_TEXTO, nuevoId, type Corte, type Documento, type EstiloTexto, type Herramienta, type Obj, type Pagina, type Rect } from '../core/tipos';
+import { conPaginas, ESTILO_TEXTO, nuevoId, type Corte, type Documento, type EstiloTexto, type Herramienta, type Obj, type Pagina, type Rect } from '../core/tipos';
 import { abrirPdf, archivo, buscarEnPagina, ErrorContrasena, normalizar, olvidarArchivo, tieneFirmaDigital, paginaPdf, todosLosArchivos } from '../core/pdf';
 import { ErrorImagen, guardarRecurso, importarImagen, quitarRecursos, recurso, todosLosRecursos } from '../core/recursos';
 import { ErrorExportar, exportarDocumento } from '../core/exportar';
@@ -103,10 +103,15 @@ function fijarAncla() {
 
 export function EditorProvider({ children }: { children: ReactNode }) {
   const [estado, aplicar] = useReducer(reductor, undefined, estadoInicial);
-  const deshizo = useRef(false), docAntes = useRef(estado.doc);
-  const despachar = useCallback((a: Accion) => { if (a.t === 'deshacer' || a.t === 'rehacer') deshizo.current = true; aplicar(a); }, []);
   // Estado más reciente para acciones asíncronas (guardar, imprimir, deshacer desde un aviso).
   const estadoRef = useRef(estado); estadoRef.current = estado;
+  const deshizo = useRef(false), docAntes = useRef(estado.doc);
+  const avisarZona = useRef(() => {});
+  const despachar = useCallback((a: Accion) => {
+    // Un texto con una parte marcada como sensible no se mueve ni se cambia: el dato saldría de la zona.
+    const ids = a.t === 'mover' ? a.a.map(m => m.id) : a.t === 'cambiar' && !a.ajuste ? [a.id] : [], d = estadoRef.current.base ?? estadoRef.current.doc;
+    if (ids.some(id => { const o = d.objetos.find(x => x.id === id); return o && bajoZona(o, d.quitar); })) { avisarZona.current(); return; }
+    if (a.t === 'deshacer' || a.t === 'rehacer') deshizo.current = true; aplicar(a); }, []);
   const doc = estado.doc;
   const [herramienta, setHerramientaS] = useState<Herramienta>('seleccionar');
   const [seleccion, seleccionar] = useState<string[]>([]);
@@ -174,6 +179,9 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     if (h === 'editar') iniciarMotor();
   }, []);
   const setZoom = useCallback((z: number | ((z: number) => number)) => { fijarAncla(); setZoomS(v => Math.min(4, Math.max(0.25, Math.round((typeof z === 'function' ? z(v) : z) * 100) / 100))); }, []);
+  avisarZona.current = () => avisar(AVISO_ZONA, 'info');
+  const tapados = (objs: Obj[]) => { if (!objs.some(o => bajoZona(o, estadoRef.current.doc.quitar))) return false; avisar(AVISO_ZONA, 'info'); return true; };
+  const tapadosRef = useRef(tapados); tapadosRef.current = tapados;
   protegido.current = id => { const o = estado.doc.objetos.find(x => x.id === id); if (!o || !bajoZona(o, estado.doc.quitar)) return false; avisar(AVISO_ZONA, 'info'); return true; };
   const irAPagina = useCallback((n: number) => {
     destino.n = n; setPaginaActual(n); setVista('documento');
@@ -336,12 +344,13 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   }, [avisarDeshacer, seleccion, doc.objetos]);
 
   const duplicarSeleccion = useCallback(() => {
+    if (tapadosRef.current(doc.objetos.filter(o => seleccion.includes(o.id)))) return;
     const copias = doc.objetos.filter(o => seleccion.includes(o.id)).map(o => ({ ...o, id: nuevoId(), x: o.x + 12, y: o.y + 12, deOriginal: false } as Obj));
     if (copias.length) agregarObjetos(copias);
   }, [agregarObjetos, doc.objetos, seleccion]);
 
   const copiar = useCallback(() => {
-    const objs = doc.objetos.filter(o => seleccion.includes(o.id));
+    const objs = doc.objetos.filter(o => seleccion.includes(o.id)); if (tapadosRef.current(objs)) return 0;
     if (objs.length) { setCopiados(objs); vecesPegado.current = 0; }
     return objs.length;
   }, [doc.objetos, seleccion]);
@@ -367,7 +376,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   }, [aplicarRecorte]);
   terminarRef.current = terminarEdicion;
   const generar = useCallback(async (d: Documento, paginas?: string[]) => {
-    return exportarDocumento(paginas ? { ...d, paginas: d.paginas.filter(p => paginas.includes(p.id)) } : d);
+    return exportarDocumento(paginas ? conPaginas(d, d.paginas.filter(p => paginas.includes(p.id))) : d);
   }, []);
 
   const guardando = useRef(false), ultimoGuardado = useRef(0);

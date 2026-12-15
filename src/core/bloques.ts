@@ -38,7 +38,7 @@ const BAJOS: Record<string, string> = { '0': '₀', '1': '₁', '2': '₂', '3':
 /* «m²», «1.er», «H₂O»: letra chica, subida o bajada, pegada a otra mayor. Pasa a ser parte de ese texto. */
 function indices(frag: Frag[]) {
   for (const f of frag) {
-    const n = frag.find(n => n !== f && !n.extra && n.ang === f.ang && f.tam < n.tam * 0.8 && Math.abs(n.base - f.base) < n.tam * 0.6 && Math.abs(n.base - f.base) > n.tam * 0.06 && (Math.abs(f.x - n.x - n.w) < n.tam * 0.25 || Math.abs(n.x - f.x - f.w) < n.tam * 0.15)); if (!n) continue;
+    const n = frag.find(n => n !== f && !n.extra && n.ang === f.ang && f.tam < n.tam * 0.88 && Math.abs(n.base - f.base) < n.tam * 0.6 && Math.abs(n.base - f.base) > n.tam * 0.06 && (Math.abs(f.x - n.x - n.w) < n.tam * 0.25 || Math.abs(n.x - f.x - f.w) < n.tam * 0.15)); if (!n) continue;
     const tabla = f.base < n.base ? ALTOS : BAJOS, t = f.texto.trim(); if (t.length > 6) continue;
     f.extra = { x: f.x, y: f.base - f.tam * 0.5, w: f.w, h: f.tam * 0.35 };
     if ([...t].every(c => tabla[c])) f.texto = [...t].map(c => tabla[c]).join('');
@@ -81,12 +81,17 @@ export async function bloquesDeTexto(pagina: PDFPageProxy): Promise<BloqueTexto[
   const renglones: Frag[][] = [];
   for (const f of frag) { const r = renglones[renglones.length - 1]; if (r && r[0].ang === f.ang && Math.abs(r[0].base - f.base) < Math.max(r[0].tam, f.tam) * 0.35) r.push(f); else renglones.push([f]); }
   const lineas: Linea[] = [];
+  // Texto justificado: huecos anchos pero todos iguales, no son columnas. Se mira cada trozo del renglón entre sus huecos mayores (puede haber varias columnas).
+  const topes = (r: Frag[], m = new Map<Frag, number>()): Map<Frag, number> => {
+    const hs = r.slice(1).map((f, i) => f.x - r[i].x - r[i].w), max = Math.max(0, ...hs), tam = r[0].tam, letras = r.every(f => /\p{L}{2}/u.test(f.texto));
+    const parejo = hs.length > (letras ? 1 : 2) && max < tam * 1.4 && max - Math.min(...hs) < tam * 0.12;
+    if (parejo || max <= tam * 0.8) { r.forEach(f => m.set(f, parejo ? 1.4 : 0.8)); return m; }
+    const k = hs.indexOf(max) + 1; topes(r.slice(0, k), m); topes(r.slice(k), m); m.set(r[k], 0.8); return m;
+  };
   for (const r of renglones) {
-    r.sort((a, b) => a.x - b.x); const propias: Linea[] = [];
-    // Texto justificado: huecos anchos pero todos iguales, no son columnas.
-    const hs = r.slice(1).map((f, i) => f.x - r[i].x - r[i].w), parejo = hs.length > 2 && Math.max(...hs) < r[0].tam * 1.4 && Math.max(...hs) - Math.min(...hs) < r[0].tam * 0.12, tope = parejo ? 1.4 : 0.8;
+    r.sort((a, b) => a.x - b.x); const propias: Linea[] = [], tope = topes(r);
     for (const f of r) {
-      const l = propias.find(l => { const h = f.x - l.x2; return h <= Math.min(l.tam, f.tam) * tope && h >= -Math.max(l.tam, f.tam); });
+      const l = propias.find(l => { const h = f.x - l.x2; return h <= Math.min(l.tam, f.tam) * tope.get(f)! && h >= -Math.max(l.tam, f.tam); });
       if (l) { l.frags.push(f); l.x2 = Math.max(l.x2, f.x + f.w); if (f.w > l.x2 - l.x - f.w) l.tam = f.tam; } else propias.push({ x: f.x, x2: f.x + f.w, base: f.base, tam: f.tam, ang: f.ang, renglon: propias, frags: [f], fila: null as unknown as Fila });
     }
     lineas.push(...propias);
@@ -122,7 +127,8 @@ export async function bloquesDeTexto(pagina: PDFPageProxy): Promise<BloqueTexto[
   for (const l of lineas.sort((a, b) => a.ang - b.ang || a.base - b.base || a.x - b.x)) {
     const g = grupos.find(g => {
       const u = g[g.length - 1], salto = l.base - u.base;
-      return u.ang === l.ang && Math.abs(u.tam - l.tam) < 0.6 && l.frags.some(f => g.some(m => m.frags.some(n => n.fuente === f.fuente))) && !g.some(m => tabla(m, l)) && !item(l, u, g) && salto > 0 && salto < u.tam * 1.75 && Math.abs(l.x - g[0].x) < u.tam * 2.5;
+      return u.ang === l.ang && Math.abs(u.tam - l.tam) < 0.6 && l.frags.some(f => g.some(m => m.frags.some(n => n.fuente === f.fuente))) && !g.some(m => tabla(m, l)) && !item(l, u, g) && salto > u.tam * 0.8 && salto < u.tam * 1.75 && l.x < Math.max(...g.map(m => m.x2)) && l.x2 > Math.min(...g.map(m => m.x))
+        && (Math.min(Math.abs(l.x - g[0].x), Math.abs(l.x - u.x)) < u.tam * 2.5 || (g.length === 1 && l.x < u.x && u.x - l.x < u.tam * 4.5 && u.x2 > l.x2 - l.tam * 3)); // o con sangría en la primera línea
     });
     if (g) g.push(l); else grupos.push([l]);
   }
@@ -139,11 +145,19 @@ function armar(id: string, filas: Fila[], angulo: number, oculto: boolean): Bloq
   // Distancia entre líneas del original, si es regular.
   const bases = ms.map(m => m.y + m.h * 0.85 / 1.15), saltos = bases.slice(1).map((b, i) => b - bases[i]), salto = saltos.length && varia(saltos) < e.tam * 0.2 ? Math.round((bases[bases.length - 1] - bases[0]) / saltos.length / e.tam * 1000) / 1000 : 0;
   // Si la primera palabra de la línea siguiente cabía en esta, el salto era a propósito (direcciones, listas). En cajas estrechas, siempre.
+  // De la línea más larga no hay esa prueba: si le sobraba sitio hasta el margen y lo demás también va suelto, son líneas independientes.
+  const corte = filas.map((f, i): boolean | null => {
+    if (!i) return null; const a = ms[i - 1], t = f.texto, palabra = ms[i].w * (t.split(' ')[0].length / Math.max(1, t.length)) + e.tam * 0.3;
+    if (w < e.tam * 11 && alinear !== 'justify') return true;
+    if (palabra < (alinear === 'left' || alinear === 'justify' ? u + w - a.x - a.w : w - a.w)) return true;
+    return alinear !== 'justify' && a.w > w - 1 && /^[^\p{Ll}]/u.test(t) && !/[,;-]$/.test(filas[i - 1].texto) && palabra < filas[i - 1].derecha - a.x - a.w ? null : false;
+  });
+  const otros = corte.slice(1).filter(c => c !== null), sueltas = !otros.includes(false);
   let texto = filas[0].texto;
   for (let i = 1; i < filas.length; i++) {
-    const a = ms[i - 1], t = filas[i].texto, palabra = ms[i].w * (t.split(' ')[0].length / Math.max(1, t.length)), libre = alinear === 'left' || alinear === 'justify' ? u + w - a.x - a.w : w - a.w;
+    const t = filas[i].texto;
     if (/\p{L}-$/u.test(texto) && /^\p{Ll}/u.test(t)) texto = texto.slice(0, -1) + t; // palabra cortada con guion
-    else texto += ((w < e.tam * 11 && alinear !== 'justify') || palabra + e.tam * 0.3 < libre ? '\n' : ' ') + t;
+    else texto += ((corte[i] ?? sueltas) ? '\n' : ' ') + t;
   }
   return { id, oculto, ...aVista({ x: u, y: vv, w, h }, angulo), angulo, marco: { u, v: vv, w, h }, texto, filas, lineas: ms.map(m => aVista(m, angulo)), estilo: { ...e, alinear, ...(salto > 0.7 ? { interlinea: salto } : {}) }, mixto: tramos.some(t => !mismaLetra(t.estilo, e)) };
 }

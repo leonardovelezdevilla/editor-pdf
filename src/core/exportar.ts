@@ -74,7 +74,7 @@ function baseFontkit(f: PDFFont) { const asc = f.heightAtSize(100, { descender: 
 function limpiar(f: PDFFont, t: string, avisos: Set<string>) {
   let s = ''; let juego: Set<number> | null = null;
   try { juego = new Set(f.getCharacterSet()); } catch { /* fuente estándar */ }
-  for (const ch of t) {
+  for (const ch of t.normalize('NFC').replace(/\r\n?/g, '\n').replace(/\t/g, '    ')) {
     let vale = true;
     if (ch === '\n') vale = true; else if (juego) vale = juego.has(ch.codePointAt(0)!); else { try { f.encodeText(ch); } catch { vale = false; } }
     if (vale) s += ch; else { s += '?'; avisos.add(`Algunos caracteres (como «${ch}») no existen en la fuente elegida y se cambiaron por «?».`); }
@@ -170,6 +170,8 @@ async function dibujarObjeto(doc: PDFDocument, pag: PDFPage, c: Caja, o: Obj, ca
   }
 }
 
+export class ErrorExportar extends Error {}
+
 /* ---------- Formularios ---------- */
 function rellenar(pdf: PDFDocument, valores: Record<string, string | boolean>, avisos: Set<string>) {
   if (!Object.keys(valores).length) return;
@@ -177,7 +179,7 @@ function rellenar(pdf: PDFDocument, valores: Record<string, string | boolean>, a
   for (const [nombre, valor] of Object.entries(valores)) {
     try {
       const c = form.getField(nombre);
-      if (c instanceof PDFTextField) c.setText(String(valor));
+      if (c instanceof PDFTextField) c.setText(String(valor).normalize('NFC'));
       else if (c instanceof PDFCheckBox) valor ? c.check() : c.uncheck();
       else if (c instanceof PDFDropdown || c instanceof PDFOptionList) c.select(String(valor));
       else if (c instanceof PDFRadioGroup) c.select(String(valor));
@@ -190,33 +192,53 @@ export async function exportarDocumento(d: Documento, op: { aplanarFormulario?: 
   const avisos = new Set<string>();
   const objetosExtra: Obj[] = [];
 
-  // 1) Borrado real con MuPDF, agrupado por archivo de origen
-  const porArchivo = new Map<string, Record<number, Zona[]>>();
+  for (const p of d.paginas) if (p.origen.tipo === 'pdf' && archivo(p.origen.archivo).cifrado)
+    throw new ErrorExportar(`«${archivo(p.origen.archivo).nombre}» sigue protegido y no se puede reescribir en este equipo.`);
+
+  // 1) Borrado real con MuPDF. Cada página destino con zonas se redacta en una «variante» del archivo de origen:
+  //    si una página está duplicada y solo se editó una copia, la otra no pierde nada.
+  const porArchivo = new Map<string, Record<number, Zona[]>>();   // clave de variante → zonas por índice
+  const clavePag = new Map<string, string>();                      // página destino → archivo o variante
+  const variantes = new Map<string, { id: string; usados: Map<number, string> }[]>();
   const pagPorId = new Map(d.paginas.map(p => [p.id, p]));
+  const zonasPag = new Map<string, Zona[]>();
   for (const q of d.quitar) {
     const p = pagPorId.get(q.pagina); if (!p) continue;
     if (p.origen.tipo !== 'pdf') { objetosExtra.push(taparCon(q)); continue; }
-    const m = porArchivo.get(p.origen.archivo) ?? {}; (m[p.origen.indice] ??= []).push({ x: q.x, y: q.y, w: q.w, h: q.h, que: q.que });
-    porArchivo.set(p.origen.archivo, m);
+    (zonasPag.get(p.id) ?? zonasPag.set(p.id, []).get(p.id)!).push({ x: q.x, y: q.y, w: q.w, h: q.h, que: q.que });
   }
+  for (const p of d.paginas) {
+    if (p.origen.tipo !== 'pdf') continue;
+    const zonas = zonasPag.get(p.id);
+    if (!zonas) { clavePag.set(p.id, p.origen.archivo); continue; }
+    const firma = JSON.stringify(zonas), lista = variantes.get(p.origen.archivo) ?? variantes.set(p.origen.archivo, []).get(p.origen.archivo)!;
+    const ind = p.origen.indice;
+    let v = lista.find(v => !v.usados.has(ind) || v.usados.get(ind) === firma);
+    if (!v) { v = { id: `${p.origen.archivo}#${lista.length}`, usados: new Map() }; lista.push(v); }
+    if (!v.usados.has(p.origen.indice)) { v.usados.set(p.origen.indice, firma); (porArchivo.get(v.id) ?? porArchivo.set(v.id, {}).get(v.id)!)[p.origen.indice] = zonas; }
+    clavePag.set(p.id, v.id);
+  }
+  const archivoDe = (clave: string) => clave.split('#')[0];
   const bytesDe = new Map<string, Uint8Array>();
   if (porArchivo.size) {
     const ok = estadoMotor() === 'listo' || (await iniciarMotor());
-    for (const [id, zonas] of porArchivo) {
-      try { if (!ok) throw new Error(); bytesDe.set(id, await redactarArchivo(id, archivo(id).bytes, zonas)); }
+    for (const [clave, zonas] of porArchivo) {
+      const id = archivoDe(clave);
+      try { if (!ok) throw new Error(); bytesDe.set(clave, await redactarArchivo(id, archivo(id).bytes, zonas)); }
       catch {
         avisos.add('El motor avanzado no está disponible: el contenido reemplazado se tapó con blanco en lugar de borrarse. Sigue existiendo debajo.');
-        for (const q of d.quitar) { const p = pagPorId.get(q.pagina); if (p?.origen.tipo === 'pdf' && p.origen.archivo === id) objetosExtra.push(taparCon(q)); }
+        for (const q of d.quitar) if (clavePag.get(q.pagina) === clave) objetosExtra.push(taparCon(q));
+        bytesDe.set(clave, archivo(id).bytes);
       }
     }
   }
 
   // 2) Documentos de origen en pdf-lib
   const origenes = new Map<string, PDFDocument>();
-  const usados = [...new Set(d.paginas.flatMap(p => (p.origen.tipo === 'pdf' ? [p.origen.archivo] : [])))];
-  for (const id of usados) {
-    const pdf = await PDFDocument.load(bytesDe.get(id) ?? archivo(id).bytes, { ignoreEncryption: true, updateMetadata: false });
-    origenes.set(id, pdf);
+  const usados = [...new Set(d.paginas.flatMap(p => (p.origen.tipo === 'pdf' ? [clavePag.get(p.id)!] : [])))];
+  for (const clave of usados) {
+    const pdf = await PDFDocument.load(bytesDe.get(clave) ?? archivo(archivoDe(clave)).bytes, { ignoreEncryption: true, updateMetadata: false });
+    origenes.set(clave, pdf);
   }
 
   // ¿Se puede trabajar sobre el original (conserva formularios, enlaces e índice)?
@@ -233,8 +255,14 @@ export async function exportarDocumento(d: Documento, op: { aplanarFormulario?: 
   } else {
     for (const [, pdf] of origenes) { rellenar(pdf, d.formulario, avisos); try { if (Object.keys(d.formulario).length || pdf.getForm().getFields().length) pdf.getForm().flatten(); } catch { /* nada */ } }
     out = await PDFDocument.create();
+    // Una sola copia por origen: las fuentes e imágenes compartidas no se repiten en cada página.
+    const copiadas = new Map<string, PDFPage[]>();
+    for (const clave of usados) {
+      const idx = d.paginas.filter(p => clavePag.get(p.id) === clave).map(p => (p.origen as { indice: number }).indice);
+      copiadas.set(clave, await out.copyPages(origenes.get(clave)!, idx));
+    }
     for (const p of d.paginas) {
-      if (p.origen.tipo === 'pdf') { const [cp] = await out.copyPages(origenes.get(p.origen.archivo)!, [p.origen.indice]); paginasOut.push(out.addPage(cp)); }
+      if (p.origen.tipo === 'pdf') paginasOut.push(out.addPage(copiadas.get(clavePag.get(p.id)!)!.shift()!));
       else if (p.origen.tipo === 'blanca') paginasOut.push(out.addPage([p.ancho, p.alto]));
       else {
         const pg = out.addPage([p.ancho, p.alto]); const r = recurso(p.origen.recurso)!;
@@ -254,25 +282,40 @@ export async function exportarDocumento(d: Documento, op: { aplanarFormulario?: 
     const caja = cajaDe(pg, p);
     if (p.giro) pg.setRotation(degrees((p.rotPropia + p.giro) % 360));
     const objs = todos.filter(o => o.pagina === p.id).sort((a, b) => orden(a) - orden(b));
+    // Aísla el contenido original (q … Q): si deja la matriz cambiada, lo nuevo no sale desplazado.
+    if (objs.length && p.origen.tipo === 'pdf') pg.translateContent(0, 0);
     for (const o of objs) await dibujarObjeto(out, pg, caja, o, cache, imgs, avisos);
   }
 
   out.setProducer('Editor PDF'); out.setModificationDate(new Date());
   if (d.nombre) try { if (!out.getTitle()) out.setTitle(d.nombre.replace(/\.pdf$/i, '')); } catch { /* nada */ }
-  const bytes = await out.save({ useObjectStreams: true });
+  let bytes: Uint8Array;
+  try { bytes = await out.save({ useObjectStreams: true }); }
+  catch {
+    // Un campo de formulario con caracteres que su fuente no tiene: se guarda sin regenerar su apariencia.
+    avisos.add('Algún campo del formulario tiene caracteres especiales que su fuente no admite; puede verse distinto en otros lectores.');
+    bytes = await out.save({ useObjectStreams: true, updateFieldAppearances: false });
+  }
   return { bytes, avisos: [...avisos] };
 }
 
 function cajaDe(pg: PDFPage, p: Pagina): Caja {
-  let b = pg.getCropBox();
-  try { const m = pg.getMediaBox(); if (b.width <= 0 || b.height <= 0) b = m; } catch { /* nada */ }
-  return { x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + b.height, r: p.origen.tipo === 'pdf' ? p.rotPropia : 0 };
+  // Igual que pdf.js: CropBox normalizado e intersecado con MediaBox.
+  const norma = (b: { x: number; y: number; width: number; height: number }) =>
+    ({ x0: Math.min(b.x, b.x + b.width), y0: Math.min(b.y, b.y + b.height), x1: Math.max(b.x, b.x + b.width), y1: Math.max(b.y, b.y + b.height) });
+  const m = norma(pg.getMediaBox()); let c = m;
+  try {
+    const k = norma(pg.getCropBox());
+    const i = { x0: Math.max(k.x0, m.x0), y0: Math.max(k.y0, m.y0), x1: Math.min(k.x1, m.x1), y1: Math.min(k.y1, m.y1) };
+    if (i.x1 > i.x0 && i.y1 > i.y0) c = i;
+  } catch { /* nada */ }
+  return { ...c, r: p.origen.tipo === 'pdf' ? p.rotPropia : 0 };
 }
 
 /* Sin motor, lo quitado se tapa. Las zonas de texto son finas (para que el borrado real no toque las líneas vecinas);
    para taparlo hay que cubrir la línea completa, con acentos y colas de letras. */
-export function zonaParaTapar(q: Pick<Quitar, 'x' | 'y' | 'w' | 'h' | 'que'>) {
-  if (q.que !== 'texto') return { x: q.x, y: q.y, w: q.w, h: q.h };
+export function zonaParaTapar(q: Pick<Quitar, 'x' | 'y' | 'w' | 'h' | 'que' | 'girado'>) {
+  if (q.que !== 'texto' || q.girado) return { x: q.x, y: q.y, w: q.w, h: q.h };
   const lh = q.h / 0.6, ly = q.y - lh * 0.2;
   return { x: q.x - 1, y: ly - lh * 0.12, w: q.w + 2, h: lh * 1.22 };
 }

@@ -75,7 +75,8 @@ const bytes = new Map<string, Promise<Uint8Array>>();
 /** Bytes de la fuente para incrustarla en el PDF. */
 export function bytesFuente(id: string, v: Variante): Promise<Uint8Array> {
   const url = urlFuente(id, v); if (!url) return Promise.reject(new Error('Fuente no disponible'));
-  if (!bytes.has(url)) bytes.set(url, fetch(url).then(r => { if (!r.ok) throw new Error('No se pudo cargar la fuente'); return r.arrayBuffer(); }).then(b => new Uint8Array(b)));
+  if (!bytes.has(url)) bytes.set(url, fetch(url).then(r => { if (!r.ok) throw new Error('No se pudo cargar la fuente'); return r.arrayBuffer(); }).then(b => new Uint8Array(b))
+    .catch(e => { bytes.delete(url); throw e; }));
   return bytes.get(url)!;
 }
 

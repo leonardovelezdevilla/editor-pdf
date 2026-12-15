@@ -65,7 +65,9 @@ export function Organizar() {
   };
 
   return (
-    <section className="organizar" aria-label="Organizar páginas">
+    <section className="organizar" aria-label="Organizar páginas"
+      onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
+      onDrop={e => { if (!e.dataTransfer.files.length) return; e.preventDefault(); ed.abrirArchivos([...e.dataTransfer.files], true); }}>
       <div className="org-barra" role="toolbar" aria-label="Acciones de páginas">
         <button className="btn" onClick={() => ed.elegirArchivos(true)}><Icono n="unir" />Añadir PDF o imágenes</button>
         <button className="btn" onClick={enBlanco}><Icono n="mas" />Página en blanco</button>

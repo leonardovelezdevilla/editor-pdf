@@ -14,7 +14,8 @@ function Dialogo({ titulo, children, pie, ancho = 460, alCerrar }: { titulo: str
   const ed = useEditor();
   const ref = useRef<HTMLDialogElement>(null);
   const cerrar = alCerrar ?? (() => ed.setDialogo(null));
-  useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); }, []);
+  // Al cerrarse, el foco vuelve al botón que abrió el diálogo.
+  useEffect(() => { const d = ref.current!; const antes = document.activeElement as HTMLElement | null; if (!d.open) d.showModal(); return () => { d.close(); antes?.focus?.(); }; }, []);
   return (
     <dialog ref={ref} className="dialogo" style={{ width: ancho }} onCancel={e => { e.preventDefault(); cerrar(); }} onClick={e => { if (e.target === ref.current) cerrar(); }} aria-labelledby="dlg-titulo">
       <header><h2 id="dlg-titulo">{titulo}</h2><button className="btn btn-icono" onClick={cerrar} aria-label="Cerrar"><Icono n="cerrar" /></button></header>
@@ -46,8 +47,10 @@ function FirmaDialogo() {
     if (dataUrl) { c = await canvasDesdeUrl(dataUrl); }
     else if (modo === 'escribir') {
       if (!texto.trim()) return ed.avisar('Escribe tu nombre para crear la firma.', 'error');
-      c = document.createElement('canvas'); c.width = 900; c.height = 220; const x = c.getContext('2d')!;
-      x.font = '120px "Segoe Script", "Brush Script MT", "Lucida Handwriting", cursive'; x.fillStyle = color; x.textBaseline = 'middle'; x.fillText(texto, 20, 115);
+      const fuente = '120px "Segoe Script", "Brush Script MT", "Lucida Handwriting", cursive';
+      c = document.createElement('canvas'); const m = c.getContext('2d')!; m.font = fuente;
+      c.width = Math.ceil(m.measureText(texto).width) + 60; c.height = 220; const x = c.getContext('2d')!;
+      x.font = fuente; x.fillStyle = color; x.textBaseline = 'middle'; x.fillText(texto, 20, 115);
     } else {
       if (!hayTrazo.current) return ed.avisar('Dibuja tu firma en el recuadro.', 'error');
       c = lienzo.current!;
@@ -56,16 +59,18 @@ function FirmaDialogo() {
     const url = rec.toDataURL('image/png');
     if (recordar && !dataUrl) { const g = [url, ...guardadas.filter(x => x !== url)].slice(0, 4); localStorage.setItem(CLAVE_FIRMAS, JSON.stringify(g)); }
     const id = await canvasARecurso(rec);
-    const pag = ed.paginaDeTrabajo(); if (!pag) return;
-    const w = Math.min(180, pag.ancho * 0.35), h = w * rec.height / rec.width;
-    const o: Obj = { id: nuevoId(), tipo: 'imagen', pagina: pag.id, x: (pag.ancho - w) / 2, y: pag.alto * 0.7, w, h, recurso: id };
-    ed.agregarObjetos([o]); ed.setHerramienta('seleccionar'); ed.setDialogo(null);
-    ed.avisar('Firma colocada. Arrástrala a su lugar y ajusta el tamaño con las esquinas.');
+    prepararSello(id, rec.width, rec.height);
+  }
+  /* La firma queda «en la mano»: se coloca con un clic donde el usuario quiera. */
+  function prepararSello(recurso: string, ancho: number, alto: number) {
+    const w = 160, h = w * alto / ancho;
+    ed.setSello({ recurso, w, h }); ed.setVista('documento'); ed.setHerramienta('firma'); ed.setDialogo(null);
+    ed.avisar('Haz clic en la página donde quieras poner la firma. Esc para cancelar.', 'info');
   }
   async function subir() {
     const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*';
-    i.onchange = async () => { const f = i.files?.[0]; if (!f) return; const { id, ancho, alto } = await importarImagen(f); const pag = ed.paginaDeTrabajo()!; const w = Math.min(180, pag.ancho * 0.35);
-      ed.agregarObjetos([{ id: nuevoId(), tipo: 'imagen', pagina: pag.id, x: (pag.ancho - w) / 2, y: pag.alto * 0.7, w, h: w * alto / ancho, recurso: id }]); ed.setDialogo(null); };
+    i.onchange = async () => { const f = i.files?.[0]; if (!f) return; const { id, ancho, alto } = await importarImagen(f);
+      prepararSello(id, ancho, alto); };
     i.click();
   }
   return (
@@ -100,11 +105,11 @@ function canvasDesdeUrl(url: string): Promise<HTMLCanvasElement> {
 }
 
 /* ---------------- Contraseña para abrir ---------------- */
-function ClaveDialogo({ d }: { d: { archivo: File; incorrecta: boolean; agregar: boolean } }) {
+function ClaveDialogo({ d }: { d: { archivo: File; incorrecta: boolean; agregar: boolean; cola: File[] } }) {
   const ed = useEditor(); const [clave, setClave] = useState('');
   return (
     <Dialogo titulo="Este PDF tiene contraseña" pie={<><button className="btn" onClick={() => ed.setDialogo(null)}>Cancelar</button><button className="btn btn-primario" form="f-clave">Abrir</button></>}>
-      <form id="f-clave" onSubmit={e => { e.preventDefault(); ed.setDialogo(null); ed.abrirConClave(d.archivo, clave, d.agregar); }}>
+      <form id="f-clave" onSubmit={e => { e.preventDefault(); ed.setDialogo(null); ed.abrirConClave(d.archivo, clave, d.agregar, d.cola); }}>
         <p>Escribe la contraseña de «{d.archivo.name}».</p>
         {d.incorrecta && <p className="error-texto" role="alert"><Icono n="alerta" peque />La contraseña no es correcta. Prueba de nuevo.</p>}
         <label className="campo"><span>Contraseña</span><input type="password" value={clave} onChange={e => setClave(e.target.value)} autoFocus autoComplete="off" /></label>

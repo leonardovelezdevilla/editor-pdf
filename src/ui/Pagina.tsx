@@ -1,7 +1,7 @@
 /* Una página del documento: fondo (render del PDF), contenido original editable, objetos y formularios. */
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useEditor } from './Editor';
-import { bloquesDeTexto, paginaPdf, renderizar, archivo, type BloqueTexto } from '../core/pdf';
+import { bloquesDeTexto, paginaPdf, renderizar, archivo, deMarco, type BloqueTexto } from '../core/pdf';
 import { recurso, guardarRecurso } from '../core/recursos';
 import { estadoMotor, alCambiarMotor, imagenesOriginales, vistaPrevia, type ImagenOriginal } from '../core/motor';
 import { nuevoId, type EstiloTexto, type Obj, type ObjTexto, type Pagina, type Quitar, type Rect } from '../core/tipos';
@@ -17,6 +17,7 @@ export function bloquesDe(p: Pagina): Promise<BloqueTexto[]> {
   if (!bloquesCache.has(k)) { const o = p.origen; bloquesCache.set(k, paginaPdf(o.archivo, o.indice).then(bloquesDeTexto).catch(() => [])); }
   return bloquesCache.get(k)!;
 }
+const avisadasSinTexto = new Set<string>();
 const imagenesCache = new Map<string, Promise<ImagenOriginal[]>>();
 function imagenesDe(p: Pagina): Promise<ImagenOriginal[]> {
   if (p.origen.tipo !== 'pdf') return Promise.resolve([]);
@@ -101,7 +102,8 @@ export const ObjetoVista = memo(function ObjetoVista({ o, zoom, sel, editando, a
   const ref = useRef<HTMLDivElement>(null);
   const esLinea = o.tipo === 'forma' && (o.forma === 'linea' || o.forma === 'flecha');
   const r = esLinea ? normal(o) : o;
-  const estilo: React.CSSProperties = { left: r.x * zoom, top: r.y * zoom, width: r.w * zoom, height: o.tipo === 'texto' ? undefined : r.h * zoom };
+  const estilo: React.CSSProperties = { left: r.x * zoom, top: r.y * zoom, width: r.w * zoom, height: o.tipo === 'texto' ? undefined : r.h * zoom,
+    transform: o.tipo === 'texto' && o.angulo ? `rotate(${o.angulo}deg)` : undefined };
 
   const hecho = useRef(false);
   const terminar = (texto: string) => { if (hecho.current || o.tipo !== 'texto') return; hecho.current = true; alTerminar(o, texto.replace(/\n$/, '')); };
@@ -110,7 +112,7 @@ export const ObjetoVista = memo(function ObjetoVista({ o, zoom, sel, editando, a
     hecho.current = false;
     const el = ref.current; el.innerText = o.texto; el.focus();
     const s = getSelection()!; s.removeAllRanges(); const rg = document.createRange(); rg.selectNodeContents(el);
-    if (o.texto !== 'Escribe aquí') rg.collapse(false);
+    rg.collapse(false);
     s.addRange(rg);
     // Si la edición termina sin perder el foco (clic en otra parte, cambio de herramienta), igual se guarda lo escrito.
     return () => terminar(el.innerText);
@@ -119,10 +121,12 @@ export const ObjetoVista = memo(function ObjetoVista({ o, zoom, sel, editando, a
   let cuerpo: React.ReactNode = null;
   switch (o.tipo) {
     case 'texto': {
-      const css = { ...cssTexto(o.estilo, zoom), opacity: o.opacidad ?? 1, transform: o.angulo ? `rotate(${o.angulo}deg)` : undefined };
+      const css = { ...cssTexto(o.estilo, zoom), opacity: o.opacidad ?? 1 };
       cuerpo = editando
-        ? <div ref={ref} className="texto-editable" contentEditable suppressContentEditableWarning spellCheck lang="es" style={css} role="textbox" aria-multiline="true" aria-label="Texto"
+        ? <div ref={ref} className="texto-editable" contentEditable suppressContentEditableWarning spellCheck lang="es" style={css} role="textbox" aria-multiline="true" aria-label="Texto" data-vacio="Escribe aquí"
             onBlur={e => terminar((e.currentTarget as HTMLDivElement).innerText)}
+            onPaste={e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); }}
+            onDrop={e => e.preventDefault()}
             onKeyDown={e => { if (e.key === 'Escape') (e.currentTarget as HTMLDivElement).blur(); e.stopPropagation(); }} />
         : <div className="texto-fijo" style={css}>{o.texto || ' '}</div>;
       break;
@@ -169,8 +173,12 @@ export const PaginaVista = memo(function PaginaVista({ p, indice }: { p: Pagina;
   const marco = useRef<HTMLDivElement>(null);
   const capa = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(indice < 2);
-  const [arr, setArr] = useState<Arrastre | null>(null);
+  const [arr, setArrS] = useState<Arrastre | null>(null);
+  const arrRef = useRef<Arrastre | null>(null);
+  const setArr = (a: Arrastre | null) => { arrRef.current = a; setArrS(a); };
+  const [fantasma, setFantasma] = useState<{ x: number; y: number } | null>(null);
   const [bloques, setBloques] = useState<BloqueTexto[]>([]);
+  const [bloquesListos, setBloquesListos] = useState(false);
   const [imgs, setImgs] = useState<ImagenOriginal[]>([]);
   const [motor, setMotor] = useState(estadoMotor());
   useEffect(() => alCambiarMotor(setMotor), []);
@@ -183,7 +191,13 @@ export const PaginaVista = memo(function PaginaVista({ p, indice }: { p: Pagina;
   const modoEditar = herramienta === 'editar';
   const cuentagotas = ed.cuentagotas;
   const necesitaBloques = modoEditar || !!cuentagotas || ['resaltar', 'subrayar', 'tachar', 'texto'].includes(herramienta);
-  useEffect(() => { if (visible && necesitaBloques) bloquesDe(p).then(setBloques); }, [visible, necesitaBloques, p]);
+  useEffect(() => { if (visible && necesitaBloques) bloquesDe(p).then(b => { setBloques(b); setBloquesListos(true); }); }, [visible, necesitaBloques, p]);
+  // Página sin texto (escaneada): se explica una vez en vez de dejar al usuario haciendo clic sin resultado.
+  useEffect(() => {
+    if (!modoEditar || !bloquesListos || bloques.length || indice !== ed.paginaActual || p.origen.tipo === 'blanca' || avisadasSinTexto.has(p.id)) return;
+    avisadasSinTexto.add(p.id);
+    ed.avisar('Esta página no tiene texto editable (parece una imagen o un escaneo). Puedes taparlo con «Tapar con blanco» en Más y escribir encima con «Añadir texto».', 'info');
+  }, [modoEditar, bloquesListos, bloques.length, indice, ed.paginaActual]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (visible && modoEditar && motor === 'listo') imagenesDe(p).then(setImgs); }, [visible, modoEditar, motor, p]);
 
   const objetos = doc.objetos.filter(o => o.pagina === p.id);
@@ -222,10 +236,19 @@ export const PaginaVista = memo(function PaginaVista({ p, indice }: { p: Pagina;
   }
 
   function convertirBloque(b: BloqueTexto) {
-    const zonasB: Quitar[] = b.lineas.map(l => ({ id: nuevoId('q'), pagina: p.id, x: l.x - 0.5, y: l.y + l.h * 0.2, w: l.w + 1, h: l.h * 0.6, que: 'texto' }));
-    const o: ObjTexto = { id: nuevoId(), tipo: 'texto', pagina: p.id, x: b.x, y: b.y, w: b.w * 1.04 + 2, h: b.h, texto: b.texto, estilo: estiloDeBloque(b), deOriginal: true };
-    o.h = altoTexto(o);
-    cargarFuente(o.estilo.fuente).then(() => despachar({ t: 'cambiar', id: o.id, cambios: { h: altoTexto(o) }, sinHistorial: true }));
+    const zonasB: Quitar[] = b.lineas.map(l => b.angulo
+      ? { id: nuevoId('q'), pagina: p.id, ...l, que: 'texto', girado: true }
+      : { id: nuevoId('q'), pagina: p.id, x: l.x - 0.5, y: l.y + l.h * 0.2, w: l.w + 1, h: l.h * 0.6, que: 'texto' });
+    const o: ObjTexto = { id: nuevoId(), tipo: 'texto', pagina: p.id, x: b.x, y: b.y, w: b.marco.w * 1.04 + 2, h: b.marco.h, texto: b.texto, estilo: estiloDeBloque(b), deOriginal: true };
+    // Texto girado (página con /Rotate): la caja se define en el marco del texto y se gira alrededor de su centro.
+    const colocar = (x: ObjTexto) => {
+      x.h = altoTexto(x);
+      if (!b.angulo) return { h: x.h };
+      const [cx, cy] = deMarco(b.marco.u + x.w / 2, b.marco.v + x.h / 2, b.angulo);
+      return { h: x.h, x: cx - x.w / 2, y: cy - x.h / 2, angulo: b.angulo };
+    };
+    Object.assign(o, colocar(o));
+    cargarFuente(o.estilo.fuente).then(() => despachar({ t: 'cambiar', id: o.id, cambios: colocar({ ...o }), sinHistorial: true }));
     despachar({ t: 'agregar', objs: [o], quitar: zonasB });
     ed.seleccionar([o.id]); ed.setEditando(o.id);
   }
@@ -293,7 +316,8 @@ export const PaginaVista = memo(function PaginaVista({ p, indice }: { p: Pagina;
       const cerca = ed.imitarCercano ? bloqueCercano(pt) : null;
       const est = cerca ? { ...ed.estiloNuevo, ...estiloDeBloque(cerca), alinear: ed.estiloNuevo.alinear } : ed.estiloNuevo;
       if (cerca) cargarFuente(est.fuente);
-      const o: ObjTexto = { id: nuevoId(), tipo: 'texto', pagina: p.id, x: pt.x, y: pt.y - est.tam * 0.6, w: Math.min(260, p.ancho - pt.x - 8), h: est.tam * 1.2, texto: 'Escribe aquí', estilo: est };
+      const w = Math.max(80, Math.min(260, p.ancho - pt.x - 8)), x = Math.max(4, Math.min(pt.x, p.ancho - w - 4));
+      const o: ObjTexto = { id: nuevoId(), tipo: 'texto', pagina: p.id, x, y: pt.y - est.tam * 0.6, w, h: est.tam * 1.2, texto: '', estilo: est };
       despachar({ t: 'agregar', objs: [o] }); ed.seleccionar([o.id]); ed.setHerramienta('seleccionar'); ed.setEditando(o.id); return;
     }
     if (h === 'nota') {
@@ -304,14 +328,22 @@ export const PaginaVista = memo(function PaginaVista({ p, indice }: { p: Pagina;
       const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
       inp.onchange = () => { const f = inp.files?.[0]; if (f) ed.insertarImagen(f, { pagina: p.id, ...pt }); }; inp.click(); return;
     }
-    if (h === 'firma') { ed.setDialogo({ tipo: 'firma' }); return; }
+    if (h === 'firma') {
+      if (!ed.sello) { ed.setDialogo({ tipo: 'firma' }); return; }
+      const { recurso: rid, w, h: alto } = ed.sello;
+      const x = Math.min(Math.max(0, pt.x - w / 2), p.ancho - w), y = Math.min(Math.max(0, pt.y - alto / 2), p.alto - alto);
+      const o: Obj = { id: nuevoId(), tipo: 'imagen', pagina: p.id, x, y, w, h: alto, recurso: rid };
+      ed.agregarObjetos([o]); ed.setSello(null); ed.setHerramienta('seleccionar'); setFantasma(null);
+      ed.avisar('Firma colocada. Puedes moverla o cambiar su tamaño con las esquinas.'); return;
+    }
     capa.current!.setPointerCapture(e.pointerId);
     if (h === 'dibujar') setArr({ k: 'tinta', puntos: [pt.x, pt.y] });
     else setArr({ k: 'caja', x0: pt.x, y0: pt.y, x: pt.x, y: pt.y });
   }
 
   function alMover(e: React.PointerEvent) {
-    if (!arr) return;
+    const arr = arrRef.current;
+    if (!arr) { if (herramienta === 'firma' && ed.sello) setFantasma(punto(e)); return; }
     const pt = punto(e);
     if (arr.k === 'tinta') { setArr({ k: 'tinta', puntos: [...arr.puntos, Math.round(pt.x * 10) / 10, Math.round(pt.y * 10) / 10] }); return; }
     if (arr.k === 'caja') { setArr({ ...arr, x: pt.x, y: pt.y }); return; }
@@ -320,7 +352,7 @@ export const PaginaVista = memo(function PaginaVista({ p, indice }: { p: Pagina;
     if (!arr.movido) setArr({ ...arr, movido: true });
     for (const [id, o] of arr.orig) {
       let c: Partial<Obj>;
-      if (!arr.asa) c = { x: o.x + dx, y: o.y + dy };
+      if (!arr.asa) c = { x: Math.min(Math.max(o.x + dx, 10 - o.w), p.ancho - 10), y: Math.min(Math.max(o.y + dy, 10 - o.h), p.alto - 10) };
       else if (arr.asa === 'ini') c = { x: o.x + dx, y: o.y + dy, w: o.w - dx, h: o.h - dy };
       else if (arr.asa === 'fin') c = { w: o.w + dx, h: o.h + dy };
       else {
@@ -337,6 +369,7 @@ export const PaginaVista = memo(function PaginaVista({ p, indice }: { p: Pagina;
   }
 
   async function alSoltar() {
+    const arr = arrRef.current;
     if (!arr) return;
     setArr(null);
     if (arr.k === 'mover') { if (arr.movido) despachar({ t: 'confirmar' }); return; }
@@ -373,7 +406,7 @@ export const PaginaVista = memo(function PaginaVista({ p, indice }: { p: Pagina;
       <div className={`pagina h-${cuentagotas ? 'cuentagotas' : herramienta}`} aria-label={`Página ${indice + 1}`} role="group"
         style={{ width: ancho, height: alto, transform: p.giro ? `rotate(${p.giro}deg)` : undefined }}>
         {visible && <Fondo p={p} zoom={zoom} zonas={zonas} visible={visible} conFormulario={!!conFormulario} />}
-        <div className="capa" ref={capa} onPointerDown={alPulsar} onPointerMove={alMover} onPointerUp={alSoltar} onPointerCancel={alSoltar}
+        <div className="capa" ref={capa} onPointerLeave={() => setFantasma(null)} onPointerDown={alPulsar} onPointerMove={alMover} onPointerUp={alSoltar} onPointerCancel={alSoltar}
           onDoubleClick={e => { const el = (e.target as HTMLElement).closest('[data-obj]') as HTMLElement | null; const o = el && doc.objetos.find(x => x.id === el.dataset.obj); if (o?.tipo === 'texto') ed.setEditando(o.id); }}>
           {bloquesVisibles.map(b => <div key={b.id} className="bloque" data-bloque={b.id} title={cuentagotas ? "Clic para copiar el estilo de este texto" : "Clic para editar este texto"} style={{ left: b.x * zoom - 2, top: b.y * zoom - 2, width: b.w * zoom + 4, height: b.h * zoom + 4 }} />)}
           {imgsVisibles.map((im, i) => <div key={i} className="img-original" data-img={imgs.indexOf(im)} title="Clic para mover, achicar o eliminar esta imagen" style={{ left: im.x * zoom, top: im.y * zoom, width: im.w * zoom, height: im.h * zoom }} />)}
@@ -381,6 +414,7 @@ export const PaginaVista = memo(function PaginaVista({ p, indice }: { p: Pagina;
           {resultados.map(r => <div key={r.i} className={`resultado${busqueda!.i === r.i ? ' actual' : ''}`} style={{ left: r.rect.x * zoom, top: r.rect.y * zoom, width: r.rect.w * zoom, height: r.rect.h * zoom }} />)}
           {visible && conFormulario && <CamposFormulario p={p} zoom={zoom} />}
           {arr?.k === 'caja' && <Previa arr={arr} zoom={zoom} herramienta={herramienta} ed={ed} />}
+          {fantasma && herramienta === 'firma' && ed.sello && <img className="fantasma" src={recurso(ed.sello.recurso)?.url} alt="" style={{ left: (fantasma.x - ed.sello.w / 2) * zoom, top: (fantasma.y - ed.sello.h / 2) * zoom, width: ed.sello.w * zoom, height: ed.sello.h * zoom }} />}
           {arr?.k === 'tinta' && <svg className="svg-capa"><polyline points={arr.puntos.map(v => v * zoom).join(' ')} fill="none" stroke={ed.tinta.color} strokeWidth={ed.tinta.grosor * zoom} strokeLinecap="round" strokeLinejoin="round" /></svg>}
         </div>
       </div>

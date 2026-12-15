@@ -28,7 +28,7 @@ export function Cabecera() {
   const b = ed.busqueda;
   return (
     <header className="cabecera">
-      <div className="marca" aria-hidden="true"><b>PDF</b><span>Editor</span></div>
+      <div className="logo" aria-hidden="true"><b>PDF</b><span>Editor</span></div>
       <button className="btn btn-borde" onClick={() => ed.elegirArchivos(false)} title="Abrir (Ctrl+O)"><Icono n="abrir" />Abrir</button>
       {hay && <div className="archivo"><strong title={ed.doc.nombre}>{ed.doc.nombre || 'Documento'}</strong><small>{ed.guardado ? "Todo guardado" : "Cambios sin guardar"}</small></div>}
       <span className="sep" />
@@ -96,7 +96,7 @@ export function Riel() {
       </div>)}
       <div className="riel-grupo">
         <button className="herr" disabled={!hay} aria-pressed={ed.vista === 'paginas'} onClick={() => ed.setVista(ed.vista === 'paginas' ? 'documento' : 'paginas')} title="Organizar páginas"><Icono n="paginas" />Páginas</button>
-        <button className="herr" disabled={!hay} aria-pressed={ed.dialogo?.tipo === 'herramientas'} onClick={() => ed.setDialogo({ tipo: 'herramientas' })} title="Más herramientas"><Icono n="comprimir" />Más</button>
+        <button className="herr" disabled={!hay} aria-pressed={ed.dialogo?.tipo === 'herramientas'} onClick={() => ed.setDialogo({ tipo: 'herramientas' })} title="Más herramientas"><Icono n="puntos" />Más</button>
       </div>
     </nav>
   );
@@ -105,9 +105,9 @@ export function Riel() {
 /* ---------------- Miniaturas ---------------- */
 const nada = () => {};
 export function Miniatura({ p, ancho = 96 }: { p: Pagina; ancho?: number }) {
-  const c = useRef<HTMLCanvasElement>(null);
+  const c = useRef<HTMLCanvasElement>(null), hoja = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
-  useEffect(() => { const io = new IntersectionObserver(([e]) => e.isIntersecting && setVisible(true), { rootMargin: '300px' }); io.observe(c.current!.parentElement!); return () => io.disconnect(); }, []);
+  useEffect(() => { if (!hoja.current) return; const io = new IntersectionObserver(([e]) => e.isIntersecting && setVisible(true), { root: hoja.current.closest('.miniaturas, .organizar'), rootMargin: '300px' }); io.observe(hoja.current); return () => io.disconnect(); }, []);
   const esc = ancho / Math.max(p.ancho, 1);
   useEffect(() => {
     if (!visible || p.origen.tipo !== 'pdf') return;
@@ -120,7 +120,7 @@ export function Miniatura({ p, ancho = 96 }: { p: Pagina; ancho?: number }) {
   const conCambios = visible && (objetos.length > 0 || zonas.length > 0);
   const girada = p.giro % 180 !== 0;
   return (
-    <div className="mini-hoja" style={{ width: girada ? p.alto * esc : ancho, height: girada ? ancho : p.alto * esc }}>
+    <div ref={hoja} className="mini-hoja" style={{ width: girada ? p.alto * esc : ancho, height: girada ? ancho : p.alto * esc }}>
       <div style={{ width: ancho, height: p.alto * esc, transform: p.giro ? `rotate(${p.giro}deg)` : undefined }}>
         {p.origen.tipo === 'imagen' ? <img src={recurso(p.origen.recurso)?.url} alt="" /> : <canvas ref={c} />}
         {conCambios && <div className="mini-capa">

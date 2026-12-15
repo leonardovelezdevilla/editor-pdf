@@ -1,16 +1,17 @@
 /* Contexto del editor: estado del documento, estado de la interfaz y acciones. */
+import { flushSync } from 'react-dom';
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { reductor, estadoInicial, docVacio, type Accion, type Estado } from '../core/estado';
 import { ESTILO_TEXTO, nuevoId, type Documento, type EstiloTexto, type Herramienta, type Obj, type Pagina, type Rect } from '../core/tipos';
-import { abrirPdf, archivo, buscarEnPagina, cerrarArchivos, ErrorContrasena, paginaPdf, todosLosArchivos } from '../core/pdf';
-import { guardarRecurso, importarImagen, limpiarRecursos, recurso, todosLosRecursos } from '../core/recursos';
-import { exportarDocumento } from '../core/exportar';
+import { abrirPdf, archivo, buscarEnPagina, cerrarArchivos, ErrorContrasena, olvidarArchivo, paginaPdf, todosLosArchivos } from '../core/pdf';
+import { guardarRecurso, importarImagen, limpiarRecursos, quitarRecursos, recurso, todosLosRecursos } from '../core/recursos';
+import { ErrorExportar, exportarDocumento } from '../core/exportar';
 import { guardarCopia, leerCopia, borrarCopia, type Copia } from '../core/autoguardado';
 import { descifrar, iniciarMotor } from '../core/motor';
 import { cargarFuente } from '../core/fuentes';
 
 export interface Aviso { id: number; texto: string; tipo?: 'ok' | 'error' | 'info'; accion?: { texto: string; fn: () => void } }
-export type Dialogo = null | { tipo: 'firma' } | { tipo: 'clave'; archivo: File; incorrecta: boolean; agregar: boolean } | { tipo: 'proteger' } | { tipo: 'marca' } | { tipo: 'numerar' } | { tipo: 'ayuda' } | { tipo: 'herramientas' };
+export type Dialogo = null | { tipo: 'firma' } | { tipo: 'clave'; archivo: File; incorrecta: boolean; agregar: boolean; cola: File[] } | { tipo: 'proteger' } | { tipo: 'marca' } | { tipo: 'numerar' } | { tipo: 'ayuda' } | { tipo: 'herramientas' };
 
 export interface Resultados { q: string; lista: { pagina: string; rect: Rect }[]; i: number }
 
@@ -28,6 +29,8 @@ interface Ctx {
   imitarCercano: boolean; setImitarCercano: (v: boolean) => void;
   /** Id del texto al que se le copiará el estilo del próximo texto en que se haga clic. */
   cuentagotas: string | null; setCuentagotas: (id: string | null) => void;
+  /** Firma lista para colocarse con un clic en la página. */
+  sello: { recurso: string; w: number; h: number } | null; setSello: (s: { recurso: string; w: number; h: number } | null) => void;
   avisos: Aviso[]; avisar: (texto: string, tipo?: Aviso['tipo'], accion?: Aviso['accion']) => void; cerrarAviso: (id: number) => void;
   dialogo: Dialogo; setDialogo: (d: Dialogo) => void;
   ocupado: string | null; setOcupado: (s: string | null) => void;
@@ -35,7 +38,7 @@ interface Ctx {
   busqueda: Resultados | null; buscar: (q: string) => Promise<void>; siguienteResultado: (paso: number) => void; cerrarBusqueda: () => void;
   copiaPendiente: Copia | null; recuperar: () => void; descartarCopia: () => void;
   abrirArchivos: (archivos: File[], agregar?: boolean) => Promise<void>;
-  abrirConClave: (f: File, clave: string, agregar: boolean) => Promise<void>;
+  abrirConClave: (f: File, clave: string, agregar: boolean, cola: File[]) => Promise<void>;
   elegirArchivos: (agregar?: boolean) => void;
   nuevoEnBlanco: () => void;
   insertarImagen: (f: File, donde?: { pagina: string; x: number; y: number }) => Promise<void>;
@@ -53,19 +56,22 @@ export const useEditor = () => useContext(C);
 
 export function EditorProvider({ children }: { children: ReactNode }) {
   const [estado, despachar] = useReducer(reductor, undefined, estadoInicial);
+  // Estado más reciente para acciones asíncronas (guardar, imprimir, deshacer desde un aviso).
+  const estadoRef = useRef(estado); estadoRef.current = estado;
   const doc = estado.doc;
   const [herramienta, setHerramientaS] = useState<Herramienta>('seleccionar');
   const [seleccion, seleccionar] = useState<string[]>([]);
   const [editando, setEditando] = useState<string | null>(null);
   const [zoom, setZoomS] = useState(1);
   const [paginaActual, setPaginaActual] = useState(0);
-  const [vista, setVista] = useState<'documento' | 'paginas'>('documento');
+  const [vista, setVistaS] = useState<'documento' | 'paginas'>('documento');
   const [estiloNuevo, setEstiloNuevo] = useState<EstiloTexto>(ESTILO_TEXTO);
   const [tinta, setTinta] = useState({ color: '#c62828', grosor: 2 });
   const [colorMarca, setColorMarca] = useState('#ffd400');
   const [imitarCercano, setImitarCercanoE] = useState(() => localStorage.getItem('imitar') !== 'no');
   const setImitarCercano = useCallback((v: boolean) => { localStorage.setItem('imitar', v ? 'si' : 'no'); setImitarCercanoE(v); }, []);
   const [cuentagotas, setCuentagotas] = useState<string | null>(null);
+  const [sello, setSello] = useState<{ recurso: string; w: number; h: number } | null>(null);
   // Prepara en pantalla las fuentes que usa el documento.
   useEffect(() => { new Set(doc.objetos.flatMap(o => (o.tipo === 'texto' ? [o.estilo.fuente] : []))).forEach(f => cargarFuente(f)); }, [doc.objetos]);
   const [avisos, setAvisos] = useState<Aviso[]>([]);
@@ -95,29 +101,39 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   }, []);
   const paginaDeTrabajo = useCallback(() => doc.paginas[Math.min(paginaActual, doc.paginas.length - 1)], [doc.paginas, paginaActual]);
 
+  const setVista = useCallback((v: 'documento' | 'paginas') => { setVistaS(v); if (v === 'paginas') { seleccionar([]); setEditando(null); } }, []);
+  // La selección nunca apunta a objetos que ya no existen (deshacer, borrar páginas…).
+  useEffect(() => {
+    seleccionar(s => { const n = s.filter(id => estado.doc.objetos.some(o => o.id === id)); return n.length === s.length ? s : n; });
+  }, [estado.doc.objetos]);
+
   /* ---------- Abrir ---------- */
   const cargarDocumento = useCallback((nuevo: Documento) => {
     despachar({ t: 'cargar', doc: nuevo }); seleccionar([]); setEditando(null); setPaginaActual(0); setBusqueda(null); setVersionGuardada(-1);
   }, []);
 
-  const abrirArchivos = useCallback(async (lista: File[], agregar = false, clave?: string) => {
+  const abrirArchivos = useCallback(async (lista: File[], agregar = false, clave?: string, cola: File[] = []) => {
     if (!lista.length) return;
     const nuevas: Pagina[] = []; let nombre = '';
+    const protegidos: { f: File; incorrecta: boolean }[] = [];
+    // Lo del documento anterior se libera solo si de verdad se reemplaza (si se cancela una contraseña, sigue abierto).
+    const archivosViejos = agregar ? [] : [...todosLosArchivos().keys()], recursosViejos = agregar ? [] : [...todosLosRecursos().keys()];
     setOcupado('Abriendo…');
     try {
-      if (!agregar) { cerrarArchivos(); limpiarRecursos(); }
       for (const f of lista) {
         if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) {
           let bytes: Uint8Array = new Uint8Array(await f.arrayBuffer());
           try {
             const { paginas, archivo: a } = await abrirPdf(bytes, f.name, clave);
-            if (clave) {
-              // pdf-lib no trabaja con PDF cifrados: se quita la contraseña al abrir (el usuario la conoce).
-              try { bytes = await descifrar(bytes, clave); a.bytes = bytes; } catch { avisar('Se abrió el PDF protegido, pero no se pudo quitar la protección: algunas funciones podrían fallar al guardar.', 'info'); }
+            if (a.cifrado) {
+              // pdf-lib no trabaja con PDF cifrados (también los que solo tienen restricciones de permisos):
+              // se descifra al abrir con la contraseña que el usuario ya escribió (o vacía).
+              try { bytes = await descifrar(bytes, clave ?? ''); a.bytes = bytes; a.cifrado = false; }
+              catch { avisar(`«${f.name}» está protegido y no se pudo quitar la protección en este equipo. Puedes verlo, pero no guardarlo editado.`, 'error'); }
             }
             nuevas.push(...paginas); nombre ||= f.name;
           } catch (e) {
-            if (e instanceof ErrorContrasena) { setDialogo({ tipo: 'clave', archivo: f, incorrecta: e.incorrecta, agregar: agregar || nuevas.length > 0 }); continue; }
+            if (e instanceof ErrorContrasena) { protegidos.push({ f, incorrecta: e.incorrecta }); continue; }
             throw e;
           }
         } else if (f.type.startsWith('image/')) {
@@ -127,11 +143,15 @@ export function EditorProvider({ children }: { children: ReactNode }) {
           nombre ||= f.name.replace(/\.[^.]+$/, '') + '.pdf';
         } else avisar(`«${f.name}» no es un PDF ni una imagen.`, 'error');
       }
+      // Los PDF con contraseña se piden de uno en uno, después de abrir los demás.
+      const pendientes = [...protegidos.map(p => p.f), ...cola];
+      if (pendientes.length) setDialogo({ tipo: 'clave', archivo: pendientes[0], incorrecta: protegidos[0]?.f === pendientes[0] && protegidos[0].incorrecta, agregar: agregar || nuevas.length > 0, cola: pendientes.slice(1) });
       if (!nuevas.length) return;
-      if (agregar && doc.paginas.length) {
-        despachar({ t: 'paginas', paginas: [...doc.paginas, ...nuevas] });
+      if (agregar && estadoRef.current.doc.paginas.length) {
+        despachar({ t: 'paginas', paginas: [...estadoRef.current.doc.paginas, ...nuevas] });
         avisar(`Se añadieron ${nuevas.length} página${nuevas.length > 1 ? 's' : ''} al final.`);
       } else {
+        archivosViejos.forEach(olvidarArchivo); quitarRecursos(recursosViejos);
         cargarDocumento({ ...docVacio(), nombre, paginas: nuevas });
         setHerramienta('seleccionar'); setVista('documento');
       }
@@ -139,7 +159,7 @@ export function EditorProvider({ children }: { children: ReactNode }) {
       console.error(e);
       avisar('No se pudo abrir el archivo. Puede estar dañado o no ser un PDF válido.', 'error');
     } finally { setOcupado(null); }
-  }, [avisar, cargarDocumento, doc.paginas, setHerramienta]);
+  }, [avisar, cargarDocumento, setHerramienta]);
 
   const elegirArchivos = useCallback((agregar = false) => {
     const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.accept = 'application/pdf,.pdf,image/*';
@@ -172,11 +192,18 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     inp.onchange = () => { const f = inp.files?.[0]; if (f) insertarImagen(f); }; inp.click();
   }, [insertarImagen]);
 
+  /** «Deshacer» de un aviso: solo deshace si no hubo otros cambios después (si no, desharía otra cosa). */
+  const deshacerSiSigue = useCallback((version: number) => () => {
+    if (estadoRef.current.version === version) despachar({ t: 'deshacer' });
+    else avisar('Hiciste otros cambios después; usa Deshacer (Ctrl+Z) paso a paso.', 'info');
+  }, [avisar]);
   const borrarSeleccion = useCallback(() => {
-    if (!seleccion.length) return;
-    despachar({ t: 'borrar', ids: seleccion }); seleccionar([]); setEditando(null);
-    avisar(seleccion.length > 1 ? 'Elementos eliminados' : 'Elemento eliminado', 'ok', { texto: 'Deshacer', fn: () => despachar({ t: 'deshacer' }) });
-  }, [avisar, seleccion]);
+    const ids = seleccion.filter(id => doc.objetos.some(o => o.id === id));
+    seleccionar([]); setEditando(null);
+    if (!ids.length) return;
+    despachar({ t: 'borrar', ids });
+    avisar(ids.length > 1 ? 'Elementos eliminados' : 'Elemento eliminado', 'ok', { texto: 'Deshacer', fn: deshacerSiSigue(estado.version + 1) });
+  }, [avisar, seleccion, doc.objetos, estado.version, deshacerSiSigue]);
 
   const duplicarSeleccion = useCallback(() => {
     const copias = doc.objetos.filter(o => seleccion.includes(o.id)).map(o => ({ ...o, id: nuevoId(), x: o.x + 12, y: o.y + 12, deOriginal: false } as Obj));
@@ -184,19 +211,23 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   }, [agregarObjetos, doc.objetos, seleccion]);
 
   /* ---------- Guardar ---------- */
-  const generar = useCallback(async (paginas?: string[]) => {
-    const d = paginas ? { ...doc, paginas: doc.paginas.filter(p => paginas.includes(p.id)) } : doc;
-    return exportarDocumento(d);
-  }, [doc]);
+  /* Termina la edición en curso (texto, campo, nota) y devuelve el estado ya con ese cambio. */
+  const terminarEdicion = useCallback(() => {
+    flushSync(() => { (document.activeElement as HTMLElement)?.blur?.(); setEditando(null); });
+    return estadoRef.current;
+  }, []);
+  const generar = useCallback(async (d: Documento, paginas?: string[]) => {
+    return exportarDocumento(paginas ? { ...d, paginas: d.paginas.filter(p => paginas.includes(p.id)) } : d);
+  }, []);
 
   const guardarPdf = useCallback(async (op: { nombre?: string; paginas?: string[]; transformar?: (b: Uint8Array) => Promise<Uint8Array> } = {}) => {
-    if (!doc.paginas.length) return;
-    setEditando(null); (document.activeElement as HTMLElement)?.blur?.();
+    const e = terminarEdicion(); const d = e.doc;
+    if (!d.paginas.length) return;
     setOcupado('Preparando el PDF…');
     try {
-      let { bytes, avisos: av } = await generar(op.paginas);
+      let { bytes, avisos: av } = await generar(d, op.paginas);
       if (op.transformar) bytes = await op.transformar(bytes);
-      const nombre = op.nombre ?? (doc.nombre ? doc.nombre.replace(/(\.pdf)?$/i, '-editado.pdf') : 'documento-editado.pdf');
+      const nombre = op.nombre ?? (d.nombre ? d.nombre.replace(/(\.pdf)?$/i, '-editado.pdf') : 'documento-editado.pdf');
       const blob = new Blob([bytes as BlobPart], { type: 'application/pdf' });
       const w = window as any;
       if (w.showSaveFilePicker) {
@@ -205,23 +236,24 @@ export function EditorProvider({ children }: { children: ReactNode }) {
           const s = await h.createWritable(); await s.write(blob); await s.close();
         } catch (e: any) { if (e?.name === 'AbortError') return; descargar(blob, nombre); }
       } else descargar(blob, nombre);
-      if (!op.paginas) setVersionGuardada(estado.version);
+      if (!op.paginas) setVersionGuardada(e.version);
       av.forEach(a => avisar(a, 'info'));
       avisar(`Guardado: «${nombre}» (${(bytes.length / 1024 / 1024).toFixed(2)} MB)`);
-    } catch (e) { console.error(e); avisar('No se pudo generar el PDF. Tus cambios siguen aquí; prueba de nuevo.', 'error'); }
+    } catch (e) { console.error(e); avisar(e instanceof ErrorExportar ? e.message : 'No se pudo generar el PDF. Tus cambios siguen aquí; prueba de nuevo.', 'error'); }
     finally { setOcupado(null); }
-  }, [avisar, doc, estado.version, generar]);
+  }, [avisar, generar, terminarEdicion]);
 
   const imprimir = useCallback(async () => {
+    const e = terminarEdicion();
     setOcupado('Preparando para imprimir…');
     try {
-      const { bytes } = await generar();
+      const { bytes } = await generar(e.doc);
       const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }));
       const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; f.src = url;
       f.onload = () => { try { f.contentWindow?.focus(); f.contentWindow?.print(); } catch { window.open(url); } setTimeout(() => { f.remove(); URL.revokeObjectURL(url); }, 60000); };
       document.body.append(f);
     } catch { avisar('No se pudo preparar la impresión.', 'error'); } finally { setOcupado(null); }
-  }, [avisar, generar]);
+  }, [avisar, generar, terminarEdicion]);
 
   /* ---------- Búsqueda ---------- */
   const buscar = useCallback(async (q: string) => {
@@ -276,11 +308,11 @@ export function EditorProvider({ children }: { children: ReactNode }) {
 
   const valor = useMemo<Ctx>(() => ({
     estado, doc, despachar, herramienta, setHerramienta, seleccion, seleccionar, editando, setEditando, zoom, setZoom,
-    paginaActual, setPaginaActual, irAPagina, vista, setVista, estiloNuevo, setEstiloNuevo, tinta, setTinta, colorMarca, setColorMarca, imitarCercano, setImitarCercano, cuentagotas, setCuentagotas,
+    paginaActual, setPaginaActual, irAPagina, vista, setVista, estiloNuevo, setEstiloNuevo, tinta, setTinta, colorMarca, setColorMarca, imitarCercano, setImitarCercano, cuentagotas, setCuentagotas, sello, setSello,
     avisos, avisar, cerrarAviso, dialogo, setDialogo, ocupado, setOcupado, guardado, busqueda, buscar, siguienteResultado, cerrarBusqueda,
-    copiaPendiente, recuperar, descartarCopia, abrirArchivos: (l, a) => abrirArchivos(l, a), abrirConClave: (f, c, a) => abrirArchivos([f], a, c), elegirArchivos, nuevoEnBlanco, insertarImagen, elegirImagen,
+    copiaPendiente, recuperar, descartarCopia, abrirArchivos: (l, a) => abrirArchivos(l, a), abrirConClave: (f, c, a, cola) => abrirArchivos([f], a, c, cola), elegirArchivos, nuevoEnBlanco, insertarImagen, elegirImagen,
     agregarObjetos, borrarSeleccion, duplicarSeleccion, guardarPdf, imprimir, paginaDeTrabajo
-  }), [estado, doc, herramienta, setHerramienta, seleccion, editando, zoom, setZoom, paginaActual, irAPagina, vista, estiloNuevo, tinta, colorMarca, imitarCercano, setImitarCercano, cuentagotas, avisos, avisar, cerrarAviso, dialogo, ocupado, guardado, busqueda, buscar, siguienteResultado, cerrarBusqueda, copiaPendiente, recuperar, descartarCopia, abrirArchivos, elegirArchivos, nuevoEnBlanco, insertarImagen, elegirImagen, agregarObjetos, borrarSeleccion, duplicarSeleccion, guardarPdf, imprimir, paginaDeTrabajo]);
+  }), [estado, doc, herramienta, setHerramienta, seleccion, editando, zoom, setZoom, paginaActual, irAPagina, vista, estiloNuevo, tinta, colorMarca, imitarCercano, setImitarCercano, cuentagotas, sello, avisos, avisar, cerrarAviso, dialogo, ocupado, guardado, busqueda, buscar, siguienteResultado, cerrarBusqueda, copiaPendiente, recuperar, descartarCopia, abrirArchivos, elegirArchivos, nuevoEnBlanco, insertarImagen, elegirImagen, agregarObjetos, borrarSeleccion, duplicarSeleccion, guardarPdf, imprimir, paginaDeTrabajo]);
 
 
   return <C.Provider value={valor}>{children}</C.Provider>;

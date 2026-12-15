@@ -85,7 +85,7 @@ function atender(p: Pedido): unknown {
     case 'descifrar': {
       const d = mupdf.Document.openDocument(p.bytes, 'application/pdf');
       if (d.needsPassword() && !d.authenticatePassword(p.clave)) throw new Error('Contraseña incorrecta');
-      const out = d.asPDF()!.saveToBuffer('decrypt,garbage=compact').asUint8Array().slice(); d.destroy();
+      const out = d.asPDF()!.saveToBuffer('encrypt=none,garbage=compact').asUint8Array().slice(); d.destroy();
       return out;
     }
   }

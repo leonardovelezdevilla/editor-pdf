@@ -11,18 +11,47 @@ export function guardarRecurso(bytes: Uint8Array, mime: string, id = nuevoId('r'
 }
 export const recurso = (id: string) => recursos.get(id);
 export const todosLosRecursos = () => recursos;
+export function quitarRecursos(ids: string[]) { ids.forEach(id => { const r = recursos.get(id); if (r) { URL.revokeObjectURL(r.url); recursos.delete(id); } }); }
 export function limpiarRecursos() { recursos.forEach(r => URL.revokeObjectURL(r.url)); recursos.clear(); }
+
+/* Orientación EXIF de un JPEG (1 = normal). */
+function orientacionExif(b: Uint8Array): number {
+  if (b[0] !== 0xff || b[1] !== 0xd8) return 1;
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let i = 2;
+  while (i + 4 < b.length) {
+    if (b[i] !== 0xff) return 1;
+    const marca = b[i + 1], largo = v.getUint16(i + 2);
+    if (marca === 0xe1 && v.getUint32(i + 4) === 0x45786966) {
+      const t = i + 10, le = v.getUint16(t) === 0x4949;
+      const n = v.getUint16(t + v.getUint32(t + 4, le), le);
+      for (let k = 0; k < n; k++) {
+        const e = t + v.getUint32(t + 4, le) + 2 + k * 12;
+        if (e + 10 > b.length) return 1;
+        if (v.getUint16(e, le) === 0x0112) return v.getUint16(e + 8, le);
+      }
+      return 1;
+    }
+    if (marca === 0xda) return 1;
+    i += 2 + largo;
+  }
+  return 1;
+}
 
 /* Convierte cualquier imagen que el navegador entienda a PNG o JPEG (lo que acepta pdf-lib). */
 export async function importarImagen(archivo: Blob): Promise<{ id: string; ancho: number; alto: number }> {
   const bmp = await createImageBitmap(archivo);
   const { width: ancho, height: alto } = bmp;
   let bytes: Uint8Array, mime: string;
-  if (archivo.type === 'image/png' || archivo.type === 'image/jpeg') {
-    bytes = new Uint8Array(await archivo.arrayBuffer()); mime = archivo.type;
+  const original = new Uint8Array(await archivo.arrayBuffer());
+  const girada = archivo.type === 'image/jpeg' && orientacionExif(original) > 1;
+  if ((archivo.type === 'image/png' || archivo.type === 'image/jpeg') && !girada) {
+    bytes = original; mime = archivo.type;
   } else {
+    // createImageBitmap ya aplica la orientación EXIF: se guarda la imagen tal como se ve.
     const c = new OffscreenCanvas(ancho, alto); c.getContext('2d')!.drawImage(bmp, 0, 0);
-    const b = await c.convertToBlob({ type: 'image/png' }); bytes = new Uint8Array(await b.arrayBuffer()); mime = 'image/png';
+    mime = girada ? 'image/jpeg' : 'image/png';
+    const b = await c.convertToBlob({ type: mime, quality: 0.92 }); bytes = new Uint8Array(await b.arrayBuffer());
   }
   bmp.close();
   const id = guardarRecurso(bytes, mime);

@@ -1,7 +1,8 @@
 /* Estado del documento con historial (deshacer/rehacer). Cada acción produce un documento nuevo. */
 import type { Documento, Obj, Pagina, Quitar } from './tipos';
 
-export interface Estado { doc: Documento; pasado: Documento[]; futuro: Documento[]; version: number }
+/** base: documento antes de una serie de cambios sin historial (un arrastre), para deshacerla en un solo paso. */
+export interface Estado { doc: Documento; pasado: Documento[]; futuro: Documento[]; version: number; base: Documento | null }
 
 export type Accion =
   | { t: 'cargar'; doc: Documento }
@@ -18,27 +19,24 @@ export type Accion =
 const LIMITE = 100;
 
 export const docVacio = (): Documento => ({ nombre: '', paginas: [], objetos: [], quitar: [], formulario: {} });
-export const estadoInicial = (): Estado => ({ doc: docVacio(), pasado: [], futuro: [], version: 0 });
-
-let base: Documento | null = null; // documento antes de un arrastre (para un solo paso de deshacer)
+export const estadoInicial = (): Estado => ({ doc: docVacio(), pasado: [], futuro: [], version: 0, base: null });
 
 function conHistorial(e: Estado, doc: Documento): Estado {
-  const pasado = [...e.pasado, base ?? e.doc].slice(-LIMITE);
-  base = null;
-  return { doc, pasado, futuro: [], version: e.version + 1 };
+  const pasado = [...e.pasado, e.base ?? e.doc].slice(-LIMITE);
+  return { doc, pasado, futuro: [], version: e.version + 1, base: null };
 }
 
 export function reductor(e: Estado, a: Accion): Estado {
   const d = e.doc;
   switch (a.t) {
-    case 'cargar': base = null; return { doc: a.doc, pasado: [], futuro: [], version: e.version + 1 };
+    case 'cargar': return { doc: a.doc, pasado: [], futuro: [], version: e.version + 1, base: null };
     case 'agregar': return conHistorial(e, { ...d, objetos: [...d.objetos, ...a.objs], quitar: a.quitar ? [...d.quitar, ...a.quitar] : d.quitar });
     case 'cambiar': {
       const objetos = d.objetos.map(o => (o.id === a.id ? ({ ...o, ...a.cambios } as Obj) : o));
-      if (a.sinHistorial) { if (!base) base = d; return { ...e, doc: { ...d, objetos }, version: e.version + 1 }; }
+      if (a.sinHistorial) return { ...e, doc: { ...d, objetos }, version: e.version + 1, base: e.base ?? d };
       return conHistorial(e, { ...d, objetos });
     }
-    case 'confirmar': return base ? conHistorial(e, e.doc) : e;
+    case 'confirmar': return e.base ? conHistorial(e, e.doc) : e;
     case 'borrar': {
       const ids = new Set(a.ids);
       return conHistorial(e, { ...d, objetos: d.objetos.filter(o => !ids.has(o.id)) });
@@ -52,12 +50,11 @@ export function reductor(e: Estado, a: Accion): Estado {
     case 'formulario': return conHistorial(e, { ...d, formulario: { ...d.formulario, [a.nombre]: a.valor } });
     case 'deshacer': {
       if (!e.pasado.length) return e;
-      base = null;
-      return { doc: e.pasado[e.pasado.length - 1], pasado: e.pasado.slice(0, -1), futuro: [e.doc, ...e.futuro], version: e.version + 1 };
+      return { doc: e.pasado[e.pasado.length - 1], pasado: e.pasado.slice(0, -1), futuro: [e.doc, ...e.futuro], version: e.version + 1, base: null };
     }
     case 'rehacer': {
       if (!e.futuro.length) return e;
-      return { doc: e.futuro[0], pasado: [...e.pasado, e.doc], futuro: e.futuro.slice(1), version: e.version + 1 };
+      return { doc: e.futuro[0], pasado: [...e.pasado, e.doc], futuro: e.futuro.slice(1), version: e.version + 1, base: null };
     }
   }
 }

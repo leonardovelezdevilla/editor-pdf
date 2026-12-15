@@ -1,0 +1,20 @@
+// Capturas de las pantallas principales para revisión visual.
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(import.meta.url)(process.env.PW || 'playwright');
+const URL = process.env.URL || 'http://localhost:4173/'; const OUT = 'tests/salida';
+const b = await chromium.launch(); const p = await b.newPage({ viewport: { width: 1366, height: 768 } });
+await p.addInitScript(() => localStorage.setItem('tema', 'claro'));
+await p.goto(URL);
+const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('text=Elegir PDF')]); await fc.setFiles('tests/muestras/informe.pdf');
+await p.waitForSelector('.pagina canvas'); await p.waitForTimeout(500);
+await p.click('.herr:has-text("Firmar")'); await p.waitForSelector('dialog[open]');
+const c = await p.locator('.firma-zona canvas').boundingBox(); await p.mouse.move(c.x + 60, c.y + 90); await p.mouse.down();
+for (let i = 0; i < 30; i++) await p.mouse.move(c.x + 60 + i * 12, c.y + 90 + Math.sin(i / 2) * 30); await p.mouse.up();
+await p.screenshot({ path: `${OUT}/20-firma.png` });
+await p.click('dialog[open] button:has-text("Colocar firma")'); await p.waitForTimeout(400);
+await p.screenshot({ path: `${OUT}/21-firma-puesta.png` });
+await p.click('.herr:has-text("Más")'); await p.waitForSelector('dialog[open]'); await p.screenshot({ path: `${OUT}/22-mas.png` });
+await p.click('dialog[open] button:has-text("Marca de agua")'); await p.waitForSelector('dialog[open] .muestra-marca'); await p.screenshot({ path: `${OUT}/23-marca.png` });
+await p.click('dialog[open] button:has-text("Añadir a todas")'); await p.waitForTimeout(500); await p.screenshot({ path: `${OUT}/24-con-marca.png` });
+await p.evaluate(() => { document.documentElement.dataset.tema = 'oscuro'; }); await p.click('.herr:has-text("Editar texto")'); await p.waitForTimeout(1500); await p.screenshot({ path: `${OUT}/25-oscuro-editar.png` });
+await b.close();

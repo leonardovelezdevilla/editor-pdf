@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Opción B · Pestañas por modo</title>
+<link rel="stylesheet" href="comun.css">
+<style>
+  body { display: grid; grid-template-rows: 52px 52px 1fr; height: 100vh; overflow: hidden; }
+  .cabecera { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 12px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .izq, .der { display: flex; align-items: center; gap: 4px; }
+  .der { justify-content: flex-end; }
+  .archivo { font-weight: 600; margin-left: 6px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .modos { display: flex; gap: 2px; background: var(--surface-3); padding: 3px; border-radius: 10px; }
+  .modo { border: 0; background: none; padding: 0 14px; height: 34px; border-radius: 8px; cursor: pointer; color: var(--text-2); font-weight: 550; transition: background var(--t-fast), color var(--t-fast), box-shadow var(--t-fast); }
+  .modo:hover { color: var(--text); }
+  .modo[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+  .sep { width: 1px; height: 24px; background: var(--line); margin: 0 6px; }
+
+  .barra { display: flex; align-items: center; justify-content: center; gap: 4px; background: var(--surface-2); border-bottom: 1px solid var(--line); padding: 0 12px; }
+  .barra .btn { min-height: 38px; }
+  .barra .muted { color: var(--text-2); font-size: 13px; margin-right: 8px; }
+
+  .cuerpo { display: grid; grid-template-columns: 148px 1fr; min-height: 0; position: relative; }
+  .cuerpo.sin-lateral { grid-template-columns: 0 1fr; }
+  .lateral { background: var(--surface-2); border-right: 1px solid var(--line); overflow-y: auto; padding: 12px 8px; display: grid; align-content: start; justify-items: center; gap: 10px; }
+  .lienzo { min-height: 0; }
+
+  /* Barra flotante contextual sobre la selección */
+  .flotante { position: fixed; z-index: 30; display: none; align-items: center; gap: 2px; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow-pop); }
+  .flotante.ver { display: flex; }
+  .flotante .btn { min-height: 34px; font-size: 13px; }
+  .flotante .peligro { color: var(--danger); }
+  .colores { display: flex; gap: 4px; padding: 0 4px; }
+  .color { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--line-strong); cursor: pointer; }
+
+  /* Organizar páginas */
+  .organizar { display: none; position: absolute; inset: 0; background: var(--bg); overflow: auto; padding: 32px; }
+  .organizar.ver { display: block; }
+  .rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 24px; max-width: 1100px; margin: 0 auto; }
+  .tarjeta { display: grid; gap: 8px; justify-items: center; }
+  .tarjeta .hoja { width: 160px; height: 207px; background: #fff; box-shadow: var(--shadow-page); position: relative; overflow: hidden; border-radius: 2px; cursor: grab; outline: 2px solid transparent; transition: outline-color var(--t-fast); }
+  .tarjeta .hoja:hover { outline-color: var(--accent); }
+  .tarjeta .hoja .pagina { transform: scale(.25); transform-origin: top left; position: absolute; pointer-events: none; }
+  .tarjeta .ops { display: flex; gap: 2px; }
+  .tarjeta .ops .btn { min-height: 32px; width: 32px; }
+  .nueva { width: 160px; height: 207px; border: 2px dashed var(--line-strong); border-radius: 6px; display: grid; place-items: center; align-content: center; gap: 6px; color: var(--text-2); background: none; cursor: pointer; }
+  .nueva:hover { border-color: var(--accent); color: var(--accent); }
+</style>
+</head>
+<body>
+<header class="cabecera">
+  <div class="izq">
+    <button class="btn btn-icono" id="lateral" aria-label="Mostrar u ocultar páginas" aria-pressed="true"><svg class="i"><use href="#i-panel"/></svg></button>
+    <button class="btn btn-icono" id="abrir" aria-label="Abrir PDF"><svg class="i"><use href="#i-abrir"/></svg></button>
+    <span class="archivo">informe-noviembre.pdf</span>
+  </div>
+  <div class="modos" role="tablist" aria-label="Modo de trabajo">
+    <button class="modo" role="tab" data-modo="editar" aria-selected="true">Editar</button>
+    <button class="modo" role="tab" data-modo="anotar">Anotar</button>
+    <button class="modo" role="tab" data-modo="firmar">Rellenar y firmar</button>
+    <button class="modo" role="tab" data-modo="organizar">Organizar páginas</button>
+    <button class="modo" role="tab" data-modo="herramientas">Herramientas</button>
+  </div>
+  <div class="der">
+    <button class="btn btn-icono" id="deshacer" aria-label="Deshacer"><svg class="i"><use href="#i-deshacer"/></svg></button>
+    <button class="btn btn-icono" id="rehacer" aria-label="Rehacer"><svg class="i"><use href="#i-rehacer"/></svg></button>
+    <button class="btn btn-icono" id="buscar" aria-label="Buscar"><svg class="i"><use href="#i-buscar"/></svg></button>
+    <button class="btn btn-icono" id="tema" aria-label="Modo oscuro"><svg class="i"><use href="#i-luna"/></svg></button>
+    <span class="sep"></span>
+    <button class="btn btn-primario" id="exportar"><svg class="i"><use href="#i-descargar"/></svg>Guardar</button>
+  </div>
+</header>
+
+<div class="barra" id="barra" role="toolbar" aria-label="Herramientas del modo"></div>
+
+<div class="cuerpo" id="cuerpo">
+  <aside class="lateral" id="minis" aria-label="Páginas"></aside>
+  <main class="lienzo" id="lienzo" aria-label="Documento"></main>
+  <section class="organizar" id="organizar" aria-label="Organizar páginas"><div class="rejilla" id="rejilla"></div></section>
+</div>
+
+<div class="flotante" id="flotante" role="toolbar" aria-label="Opciones del elemento"></div>
+
+<nav class="cambiar-opcion" aria-label="Comparar opciones"><a href="opcion-a.html">A</a><a href="opcion-b.html" aria-current="page">B</a><a href="opcion-c.html">C</a></nav>
+
+<script src="comun.js"></script>
+<script>
+  const app = crearEditor();
+  const $ = s => document.querySelector(s);
+  const ic = n => `<svg class="i"><use href="#i-${n}"/></svg>`;
+  const b = (h, ico, txt, extra = '') => `<button class="btn" data-h="${h}" ${extra}>${ic(ico)}${txt}</button>`;
+  const BARRAS = {
+    editar: `<span class="muted">Haz clic en un texto o imagen del PDF para cambiarlo</span>` + b('editar', 'editar', 'Editar texto e imágenes') + b('texto', 'texto', 'Añadir texto') + `<button class="btn" data-a="imagen">${ic('imagen')}Añadir imagen</button>`,
+    anotar: b('seleccionar', 'cursor', 'Seleccionar') + `<button class="btn" data-a="resaltar">${ic('resaltar')}Resaltar</button>` + b('dibujar', 'lapiz', 'Dibujar') + `<button class="btn" data-a="pronto">${ic('forma')}Formas</button><button class="btn" data-a="pronto">${ic('flecha')}Flecha</button><button class="btn" data-a="pronto">${ic('nota')}Nota</button><button class="btn" data-a="pronto">${ic('sello')}Sello</button>`,
+    firmar: `<button class="btn" data-a="firma">${ic('firma')}Añadir firma</button><button class="btn" data-a="pronto">${ic('texto')}Escribir en campos</button><button class="btn" data-a="pronto">${ic('check')}Marcar casillas</button><button class="btn" data-a="pronto">${ic('formulario')}Aplanar formulario</button>`,
+    organizar: `<button class="btn" data-a="nueva">${ic('mas')}Página en blanco</button><button class="btn" data-a="pronto">${ic('unir')}Unir con otro PDF</button><button class="btn" data-a="pronto">${ic('imagen')}Imagen como página</button><button class="btn" data-a="pronto">${ic('tijera')}Dividir</button><button class="btn" data-a="pronto">${ic('descargar')}Extraer páginas</button>`,
+    herramientas: `<button class="btn" data-a="pronto">${ic('comprimir')}Comprimir</button><button class="btn" data-a="pronto">${ic('candado')}Contraseña</button><button class="btn" data-a="pronto">${ic('gota')}Marca de agua</button><button class="btn" data-a="pronto">${ic('numeral')}Numerar páginas</button><button class="btn" data-a="pronto">${ic('ocr')}Reconocer texto (OCR)</button><button class="btn" data-a="pronto">${ic('ocultar')}Tachar datos</button>`
+  };
+  const PREDET = { editar: 'editar', anotar: 'seleccionar', firmar: 'seleccionar', organizar: 'seleccionar', herramientas: 'seleccionar' };
+  function setModo(m) {
+    document.querySelectorAll('.modo').forEach(x => x.setAttribute('aria-selected', x.dataset.modo === m));
+    $('#barra').innerHTML = BARRAS[m];
+    $('#barra').querySelectorAll('[data-h]').forEach(x => x.onclick = () => app.setHerramienta(x.dataset.h));
+    $('#barra').querySelectorAll('[data-a]').forEach(x => { x.onmousedown = e => e.preventDefault(); x.onclick = () => ACC[x.dataset.a](); });
+    $('#organizar').classList.toggle('ver', m === 'organizar'); if (m === 'organizar') pintarRejilla();
+    app.setHerramienta(PREDET[m]);
+  }
+  const ACC = {
+    imagen: () => app.pedirImagen(), resaltar: () => app.resaltar(), firma: () => app.agregarFirma(),
+    pronto: () => app.toast('Disponible en la versión final'),
+    nueva: () => app.toast('Página en blanco añadida (versión final)')
+  };
+  app.on('herramienta', h => $('#barra').querySelectorAll('[data-h]').forEach(x => x.setAttribute('aria-pressed', x.dataset.h === h)));
+
+  /* Barra flotante */
+  const flot = $('#flotante');
+  app.on('seleccion', s => {
+    if (!s) { flot.classList.remove('ver'); return; }
+    if (s.tipo === 'imagen') flot.innerHTML = `<button class="btn" onclick="app.reemplazarSeleccion()">${ic('reemplazar')}Reemplazar</button><button class="btn" onclick="app.toast('Disponible en la versión final')">${ic('recortar')}Recortar</button><button class="btn peligro" onclick="app.borrarSeleccion()">${ic('borrar')}Eliminar</button>`;
+    else flot.innerHTML = `<select aria-label="Tamaño" style="height:34px;border:1px solid var(--line);border-radius:6px;background:var(--surface)" onchange="app.estiloTexto('fontSize',this.value)"><option value="">Tamaño</option><option value="11px">11</option><option value="13px">13</option><option value="16px">16</option><option value="20px">20</option><option value="26px">26</option></select>
+      <button class="btn btn-icono" aria-label="Negrita" onmousedown="event.preventDefault()" onclick="app.estiloTexto('fontWeight','700')">${ic('negrita')}</button>
+      <button class="btn btn-icono" aria-label="Cursiva" onmousedown="event.preventDefault()" onclick="app.estiloTexto('fontStyle','italic')">${ic('cursiva')}</button>
+      <span class="colores">${['#1d1d1f','#2f4bd1','#b3261e','#1d7444'].map(c=>`<button class="color" style="background:${c}" aria-label="Color" onmousedown="event.preventDefault()" onclick="app.estiloTexto('color','${c}')"></button>`).join('')}</span>`;
+    const r = s.el.getBoundingClientRect(); flot.classList.add('ver');
+    const w = flot.offsetWidth; flot.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px'; flot.style.top = Math.max(112, r.top - 54) + 'px';
+  });
+  $('#lienzo').addEventListener('scroll', () => flot.classList.remove('ver'), { passive: true });
+
+  /* Organizar */
+  function pintarRejilla() {
+    const rj = $('#rejilla'); rj.innerHTML = '';
+    app.paginas().forEach((p, i) => {
+      const t = document.createElement('div'); t.className = 'tarjeta';
+      const h = document.createElement('div'); h.className = 'hoja'; const c = p.cloneNode(true); c.style.transform = (p.style.transform || '') ; h.append(c);
+      const g = +p.dataset.giro || 0; c.style.transform = `scale(.25) ${g ? `rotate(${g}deg)` : ''}`;
+      t.append(h);
+      t.insertAdjacentHTML('beforeend', `<span>Página ${i + 1}</span><div class="ops"><button class="btn btn-icono" aria-label="Girar página ${i + 1}">${ic('girar')}</button><button class="btn btn-icono" aria-label="Duplicar página ${i + 1}">${ic('copiar')}</button><button class="btn btn-icono" aria-label="Eliminar página ${i + 1}" style="color:var(--danger)">${ic('borrar')}</button></div>`);
+      const [gir, dup, bor] = t.querySelectorAll('.ops .btn');
+      gir.onclick = () => { app.girarPagina(i); pintarRejilla(); }; dup.onclick = ACC.pronto; bor.onclick = () => { app.borrarPagina(i); pintarRejilla(); };
+      rj.append(t);
+    });
+    rj.insertAdjacentHTML('beforeend', `<button class="nueva">${ic('mas')}Añadir páginas<small>o arrastra un PDF aquí</small></button>`);
+    rj.lastChild.onclick = ACC.pronto;
+  }
+
+  const minis = $('#minis'); app.on('minis', () => app.pintarMinis(minis)); app.on('pagina', () => app.pintarMinis(minis)); app.pintarMinis(minis);
+  document.querySelectorAll('.modo').forEach(x => x.onclick = () => setModo(x.dataset.modo));
+  $('#lateral').onclick = e => { const c = $('#cuerpo').classList.toggle('sin-lateral'); e.currentTarget.setAttribute('aria-pressed', !c); };
+  $('#abrir').onclick = app.abrir; $('#exportar').onclick = app.exportar; $('#deshacer').onclick = app.deshacer; $('#rehacer').onclick = app.rehacer;
+  $('#tema').onclick = app.tema; $('#buscar').onclick = () => app.toast('Buscar: Ctrl+F (versión final)');
+  setModo('editar');
+</script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+{
+  "name": "editor-pdf",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p . && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "predev": "node scripts/copiar-pdfjs.mjs",
+    "prebuild": "node scripts/copiar-pdfjs.mjs",
+    "muestras": "node tests/crear-muestras.mjs",
+    "e2e": "node tests/e2e.mjs && node tests/e2e-2.mjs && node tests/e2e-offline.mjs"
+  },
+  "dependencies": {
+    "mupdf": "^1.28.6",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3",
+    "vitest": "^5.1.2"
+  }
+}

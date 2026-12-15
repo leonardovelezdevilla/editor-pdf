@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Opción C · Inicio por tareas + editor simple</title>
+<link rel="stylesheet" href="comun.css">
+<style>
+  body { height: 100vh; overflow: hidden; }
+  /* Inicio */
+  .inicio { height: 100vh; overflow: auto; display: grid; place-items: start center; padding: 56px 24px; }
+  .inicio-in { width: min(920px, 100%); display: grid; gap: 28px; }
+  .inicio h1 { font-size: 28px; line-height: 1.2; margin: 0; letter-spacing: -.015em; font-weight: 700; }
+  .inicio .lead { margin: 6px 0 0; color: var(--text-2); font-size: 15px; }
+  .soltar { border: 2px dashed var(--line-strong); border-radius: 14px; background: var(--surface); padding: 40px 24px; display: grid; justify-items: center; gap: 12px; text-align: center; transition: border-color var(--t-fast), background var(--t-fast); }
+  .soltar.encima { border-color: var(--accent); background: var(--accent-soft); }
+  .soltar .grande { min-height: 48px; padding: 0 22px; font-size: 16px; font-weight: 600; border-radius: 10px; }
+  .soltar small { color: var(--text-2); }
+  .tareas h2 { font-size: 15px; margin: 0 0 10px; }
+  .lista { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 24px; }
+  .tarea { display: grid; grid-template-columns: 40px 1fr auto; align-items: center; gap: 12px; padding: 12px 8px; border-bottom: 1px solid var(--line); background: none; border-left: 0; border-right: 0; border-top: 0; text-align: left; cursor: pointer; border-radius: 0; transition: background var(--t-fast); }
+  .tarea:hover { background: var(--surface); }
+  .tarea .ico { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
+  .tarea strong { display: block; font-weight: 600; }
+  .tarea span.d { color: var(--text-2); font-size: 13px; }
+  .tarea > .i { color: var(--text-2); transform: rotate(-90deg); }
+  .privado { display: flex; gap: 8px; align-items: center; color: var(--text-2); font-size: 13px; }
+
+  /* Editor simple */
+  .editor { display: none; height: 100vh; grid-template-rows: 56px 1fr; }
+  .editor.ver { display: grid; }
+  .top { display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .top .nombre { font-weight: 600; }
+  .top .espacio { flex: 1; }
+  .descargar { min-height: 40px; padding: 0 18px; font-weight: 600; }
+  .area { position: relative; min-height: 0; display: grid; }
+  .lienzo { min-height: 0; padding-top: 88px; }
+  .pildora { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; gap: 2px; padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-pop); }
+  .pildora .h { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 66px; padding: 6px 8px; border: 0; background: none; border-radius: 10px; cursor: pointer; color: var(--text-2); font-size: 12px; transition: background var(--t-fast), color var(--t-fast); }
+  .pildora .h:hover { background: var(--surface-3); color: var(--text); }
+  .pildora .h[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+  .pildora .sep { width: 1px; background: var(--line); margin: 6px 4px; }
+  .pista { position: absolute; top: 92px; left: 50%; transform: translateX(-50%); z-index: 19; background: #1f232b; color: #fff; padding: 6px 12px; border-radius: 999px; font-size: 13px; white-space: nowrap; }
+  .menu-mas { position: absolute; top: 84px; left: 50%; transform: translateX(80px); z-index: 25; display: none; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-pop); padding: 6px; min-width: 220px; }
+  .menu-mas.ver { display: grid; }
+  .menu-mas .btn { justify-content: flex-start; }
+  .lado { position: absolute; right: 16px; top: 16px; z-index: 20; display: none; width: 240px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-pop); padding: 12px; gap: 8px; }
+  .lado.ver { display: grid; }
+  .lado h3 { margin: 0; font-size: 14px; }
+  .lado .btn { justify-content: flex-start; }
+  .peligro { color: var(--danger); }
+  .paginador { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 4px; box-shadow: var(--shadow-pop); font-variant-numeric: tabular-nums; }
+  .paginador span { padding: 0 8px; color: var(--text-2); }
+</style>
+</head>
+<body>
+<section class="inicio" id="inicio">
+  <div class="inicio-in">
+    <div>
+      <h1>¿Qué quieres hacer con tu PDF?</h1>
+      <p class="lead">Elige un archivo y luego la tarea. Todo se hace en este navegador: tu PDF no se sube a ningún lado.</p>
+    </div>
+    <div class="soltar" id="soltar">
+      <svg class="i" style="width:36px;height:36px;color:var(--accent)"><use href="#i-subir"/></svg>
+      <button class="btn btn-primario grande" id="elegir">Elegir PDF</button>
+      <small>o arrastra el archivo aquí</small>
+      <button class="btn" id="ejemplo" style="color:var(--accent)">Probar con un documento de ejemplo</button>
+    </div>
+    <div class="tareas">
+      <h2>Tareas</h2>
+      <div class="lista" id="lista"></div>
+    </div>
+    <p class="privado"><svg class="i i-sm"><use href="#i-candado"/></svg>Funciona sin instalar nada y sin conexión después de la primera visita.</p>
+  </div>
+</section>
+
+<section class="editor" id="editor">
+  <header class="top">
+    <button class="btn" id="volver"><svg class="i" style="transform:rotate(90deg)"><use href="#i-abajo"/></svg>Inicio</button>
+    <span class="nombre">informe-noviembre.pdf</span>
+    <span class="espacio"></span>
+    <button class="btn btn-icono" id="deshacer" aria-label="Deshacer"><svg class="i"><use href="#i-deshacer"/></svg></button>
+    <button class="btn btn-icono" id="rehacer" aria-label="Rehacer"><svg class="i"><use href="#i-rehacer"/></svg></button>
+    <button class="btn btn-icono" id="tema" aria-label="Modo oscuro"><svg class="i"><use href="#i-luna"/></svg></button>
+    <button class="btn btn-primario descargar" id="exportar"><svg class="i"><use href="#i-descargar"/></svg>Descargar PDF</button>
+  </header>
+  <div class="area">
+    <nav class="pildora" aria-label="Herramientas">
+      <button class="h" data-h="editar"><svg class="i"><use href="#i-editar"/></svg>Editar</button>
+      <button class="h" data-h="texto"><svg class="i"><use href="#i-texto"/></svg>Texto</button>
+      <button class="h" data-a="imagen"><svg class="i"><use href="#i-imagen"/></svg>Imagen</button>
+      <span class="sep"></span>
+      <button class="h" data-a="resaltar"><svg class="i"><use href="#i-resaltar"/></svg>Resaltar</button>
+      <button class="h" data-h="dibujar"><svg class="i"><use href="#i-lapiz"/></svg>Dibujar</button>
+      <button class="h" data-a="firma"><svg class="i"><use href="#i-firma"/></svg>Firmar</button>
+      <span class="sep"></span>
+      <button class="h" data-a="mas" aria-haspopup="true" aria-expanded="false" id="btn-mas"><svg class="i"><use href="#i-paginas"/></svg>Más</button>
+    </nav>
+    <div class="pista" id="pista">Haz clic en un texto o una imagen del PDF para cambiarlo</div>
+    <div class="menu-mas" id="menu-mas" role="menu">
+      <button class="btn" role="menuitem"><svg class="i"><use href="#i-paginas"/></svg>Organizar páginas</button>
+      <button class="btn" role="menuitem"><svg class="i"><use href="#i-formulario"/></svg>Rellenar formulario</button>
+      <button class="btn" role="menuitem"><svg class="i"><use href="#i-nota"/></svg>Nota</button>
+      <button class="btn" role="menuitem"><svg class="i"><use href="#i-forma"/></svg>Formas</button>
+      <button class="btn" role="menuitem"><svg class="i"><use href="#i-comprimir"/></svg>Comprimir</button>
+      <button class="btn" role="menuitem"><svg class="i"><use href="#i-candado"/></svg>Proteger con contraseña</button>
+      <button class="btn" role="menuitem"><svg class="i"><use href="#i-gota"/></svg>Marca de agua</button>
+    </div>
+    <aside class="lado" id="lado" aria-live="polite"></aside>
+    <main class="lienzo" id="lienzo" aria-label="Documento"></main>
+    <div class="paginador"><button class="btn btn-icono" id="ant" aria-label="Página anterior"><svg class="i" style="transform:rotate(180deg)"><use href="#i-abajo"/></svg></button><span id="numpag">1 / 3</span><button class="btn btn-icono" id="sig" aria-label="Página siguiente"><svg class="i"><use href="#i-abajo"/></svg></button><button class="btn btn-icono" id="alejar" aria-label="Alejar"><svg class="i"><use href="#i-alejar"/></svg></button><button class="btn btn-icono" id="acercar" aria-label="Acercar"><svg class="i"><use href="#i-acercar"/></svg></button></div>
+  </div>
+</section>
+
+<nav class="cambiar-opcion" aria-label="Comparar opciones"><a href="opcion-a.html">A</a><a href="opcion-b.html">B</a><a href="opcion-c.html" aria-current="page">C</a></nav>
+
+<script src="comun.js"></script>
+<script>
+  const app = crearEditor();
+  const $ = s => document.querySelector(s);
+  const ic = n => `<svg class="i"><use href="#i-${n}"/></svg>`;
+  const TAREAS = [
+    ['editar', 'Editar PDF', 'Cambiar o borrar texto, mover y achicar fotos', 'editar'],
+    ['firma', 'Firmar', 'Dibuja o escribe tu firma y colócala', 'firma'],
+    ['formulario', 'Rellenar formulario', 'Escribir en los campos del PDF', 'editar'],
+    ['resaltar', 'Anotar', 'Resaltar, dibujar, notas y formas', 'anotar'],
+    ['paginas', 'Organizar páginas', 'Reordenar, girar y eliminar', 'pronto'],
+    ['unir', 'Unir PDFs', 'Juntar varios archivos en uno', 'pronto'],
+    ['tijera', 'Dividir PDF', 'Separar páginas en archivos', 'pronto'],
+    ['comprimir', 'Comprimir', 'Reducir el tamaño del archivo', 'pronto'],
+    ['candado', 'Proteger', 'Poner o quitar contraseña', 'pronto'],
+    ['ocr', 'Reconocer texto', 'Volver editable un escaneo (OCR)', 'pronto']
+  ];
+  $('#lista').innerHTML = TAREAS.map(([i, t, d, a]) => `<button class="tarea" data-ir="${a}"><span class="ico">${ic(i)}</span><span><strong>${t}</strong><span class="d">${d}</span></span>${ic('abajo')}</button>`).join('');
+  function entrar(modo) {
+    if (modo === 'pronto') return app.toast('Esa tarea llega en una fase posterior');
+    $('#inicio').style.display = 'none'; $('#editor').classList.add('ver');
+    if (modo === 'firma') { app.setHerramienta('seleccionar'); setTimeout(app.agregarFirma, 60); }
+    else if (modo === 'anotar') app.setHerramienta('dibujar');
+    else app.setHerramienta('editar');
+  }
+  document.querySelectorAll('.tarea').forEach(t => t.onclick = () => entrar(t.dataset.ir));
+  $('#elegir').onclick = () => { app.abrir(); entrar('editar'); };
+  $('#ejemplo').onclick = () => entrar('editar');
+  const zona = $('#soltar');
+  zona.ondragover = e => { e.preventDefault(); zona.classList.add('encima'); };
+  zona.ondragleave = () => zona.classList.remove('encima');
+  zona.ondrop = e => { e.preventDefault(); zona.classList.remove('encima'); entrar('editar'); };
+  $('#volver').onclick = () => { $('#editor').classList.remove('ver'); $('#inicio').style.display = ''; };
+
+  const PISTAS = { editar: 'Haz clic en un texto o una imagen del PDF para cambiarlo', texto: 'Haz clic donde quieras escribir', dibujar: 'Arrastra sobre la página para dibujar', seleccionar: 'Haz clic en un elemento para seleccionarlo' };
+  app.on('herramienta', h => { document.querySelectorAll('.pildora [data-h]').forEach(x => x.setAttribute('aria-pressed', x.dataset.h === h)); $('#pista').textContent = PISTAS[h]; $('#pista').style.display = ''; });
+  const ACC = { imagen: () => app.pedirImagen(), resaltar: () => app.resaltar(), firma: () => app.agregarFirma(),
+    mas: () => { const m = $('#menu-mas'); const v = m.classList.toggle('ver'); $('#btn-mas').setAttribute('aria-expanded', v); } };
+  document.querySelectorAll('.pildora [data-h]').forEach(x => x.onclick = () => app.setHerramienta(x.dataset.h));
+  document.querySelectorAll('.pildora [data-a]').forEach(x => { x.onmousedown = e => e.preventDefault(); x.onclick = () => ACC[x.dataset.a](); });
+  document.querySelectorAll('#menu-mas .btn').forEach(x => x.onclick = () => { $('#menu-mas').classList.remove('ver'); app.toast('Disponible en la versión final'); });
+
+  const lado = $('#lado');
+  app.on('seleccion', s => {
+    if (!s) { lado.classList.remove('ver'); return; }
+    $('#pista').style.display = 'none'; lado.classList.add('ver');
+    lado.innerHTML = s.tipo === 'imagen'
+      ? `<h3>Imagen</h3><button class="btn btn-borde" onclick="app.reemplazarSeleccion()">${ic('reemplazar')}Reemplazar</button><button class="btn btn-borde" onclick="app.toast('Disponible en la versión final')">${ic('recortar')}Recortar</button><button class="btn btn-borde peligro" onclick="app.borrarSeleccion()">${ic('borrar')}Eliminar</button>`
+      : `<h3>Texto</h3><div style="display:flex;gap:4px"><button class="btn btn-borde btn-icono" aria-label="Negrita" onmousedown="event.preventDefault()" onclick="app.estiloTexto('fontWeight','700')">${ic('negrita')}</button><button class="btn btn-borde btn-icono" aria-label="Cursiva" onmousedown="event.preventDefault()" onclick="app.estiloTexto('fontStyle','italic')">${ic('cursiva')}</button><button class="btn btn-borde" onmousedown="event.preventDefault()" onclick="app.estiloTexto('fontSize','18px')">Más grande</button></div>`;
+  });
+  app.on('pagina', n => $('#numpag').textContent = `${n + 1} / ${app.paginas().length}`);
+  $('#ant').onclick = () => app.irAPagina(Math.max(0, app.estado.paginaActual - 1));
+  $('#sig').onclick = () => app.irAPagina(Math.min(app.paginas().length - 1, app.estado.paginaActual + 1));
+  $('#acercar').onclick = () => app.setZoom(app.estado.zoom + .1); $('#alejar').onclick = () => app.setZoom(app.estado.zoom - .1);
+  $('#exportar').onclick = app.exportar; $('#deshacer').onclick = app.deshacer; $('#rehacer').onclick = app.rehacer; $('#tema').onclick = app.tema;
+</script>
+</body>
+</html>

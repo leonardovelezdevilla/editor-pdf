@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Opción A · Barra lateral de herramientas</title>
+<link rel="stylesheet" href="comun.css">
+<style>
+  body { display: grid; grid-template-rows: 52px 1fr; height: 100vh; overflow: hidden; }
+  .cabecera { display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .marca { display: flex; align-items: center; gap: 8px; font-weight: 650; padding-right: 12px; border-right: 1px solid var(--line); margin-right: 4px; }
+  .marca b { width: 26px; height: 26px; border-radius: 6px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-size: 12px; }
+  .archivo { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+  .archivo strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .archivo small { color: var(--text-2); font-size: 12px; }
+  .grupo { display: flex; align-items: center; gap: 2px; }
+  .sep { width: 1px; height: 24px; background: var(--line); margin: 0 6px; }
+  .zoom-val { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; color: var(--text-2); }
+  .espacio { flex: 1; }
+  .buscar { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2); color: var(--text-2); width: 220px; }
+  .buscar input { border: 0; background: none; outline: none; width: 100%; color: var(--text); }
+
+  .cuerpo { display: grid; grid-template-columns: 84px 140px 1fr 264px; min-height: 0; }
+  .riel { background: var(--surface); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; padding: 8px 6px; overflow-y: auto; }
+  .riel .herr { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 2px; border-radius: var(--r-sm); border: 0; background: none; cursor: pointer; font-size: 11.5px; line-height: 1.2; color: var(--text-2); text-align: center; min-height: 56px; transition: background var(--t-fast), color var(--t-fast); }
+  .riel .herr:hover { background: var(--surface-3); color: var(--text); }
+  .riel .herr[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .riel hr { border: 0; border-top: 1px solid var(--line); margin: 6px 8px; width: auto; }
+  .miniaturas { background: var(--surface-2); border-right: 1px solid var(--line); overflow-y: auto; padding: 12px 8px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .miniaturas h2 { font-size: 12px; font-weight: 600; color: var(--text-2); margin: 0 0 2px; align-self: flex-start; padding-left: 6px; }
+  .lienzo { min-height: 0; }
+
+  .props { background: var(--surface); border-left: 1px solid var(--line); overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+  .props h2 { font-size: 15px; margin: 0; font-weight: 650; }
+  .props p.ayuda { margin: 0; color: var(--text-2); font-size: 13px; }
+  .campo { display: grid; gap: 6px; }
+  .campo > span { font-size: 12px; font-weight: 600; color: var(--text-2); }
+  .fila { display: flex; gap: 6px; flex-wrap: wrap; }
+  select, input[type=number] { height: 36px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); padding: 0 8px; width: 100%; }
+  .colores { display: flex; gap: 6px; }
+  .color { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--line-strong); cursor: pointer; }
+  .acciones { display: grid; gap: 6px; }
+  .acciones .btn { justify-content: flex-start; }
+  .peligro { color: var(--danger); }
+  .atajos { margin-top: auto; border-top: 1px solid var(--line); padding-top: 12px; font-size: 12px; color: var(--text-2); display: grid; gap: 4px; }
+  kbd { font: 11px var(--font); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; background: var(--surface-2); }
+
+  @media (max-width: 1200px) { .cuerpo { grid-template-columns: 84px 1fr 248px; } .miniaturas { display: none; } }
+</style>
+</head>
+<body>
+<header class="cabecera">
+  <div class="marca"><b>PDF</b><span>Editor</span></div>
+  <button class="btn btn-borde" id="abrir"><svg class="i"><use href="#i-abrir"/></svg>Abrir</button>
+  <div class="archivo"><strong>informe-noviembre.pdf</strong><small id="estado-guardado">Sin cambios</small></div>
+  <span class="sep"></span>
+  <div class="grupo">
+    <button class="btn btn-icono" id="deshacer" title="Deshacer (Ctrl+Z)" aria-label="Deshacer"><svg class="i"><use href="#i-deshacer"/></svg></button>
+    <button class="btn btn-icono" id="rehacer" title="Rehacer (Ctrl+Y)" aria-label="Rehacer"><svg class="i"><use href="#i-rehacer"/></svg></button>
+  </div>
+  <span class="espacio"></span>
+  <label class="buscar"><svg class="i i-sm"><use href="#i-buscar"/></svg><span class="sr">Buscar en el documento</span><input placeholder="Buscar en el documento"></label>
+  <div class="grupo">
+    <button class="btn btn-icono" id="alejar" aria-label="Alejar"><svg class="i"><use href="#i-alejar"/></svg></button>
+    <span class="zoom-val" id="zoom">100 %</span>
+    <button class="btn btn-icono" id="acercar" aria-label="Acercar"><svg class="i"><use href="#i-acercar"/></svg></button>
+  </div>
+  <button class="btn btn-icono" id="tema" aria-label="Cambiar a modo oscuro"><svg class="i"><use href="#i-luna"/></svg></button>
+  <span class="sep"></span>
+  <button class="btn btn-primario" id="exportar"><svg class="i"><use href="#i-descargar"/></svg>Guardar PDF</button>
+</header>
+
+<div class="cuerpo">
+  <nav class="riel" aria-label="Herramientas">
+    <button class="herr" data-h="seleccionar" aria-pressed="true"><svg class="i"><use href="#i-cursor"/></svg>Seleccionar</button>
+    <button class="herr" data-h="editar"><svg class="i"><use href="#i-editar"/></svg>Editar texto</button>
+    <button class="herr" data-h="texto"><svg class="i"><use href="#i-texto"/></svg>Añadir texto</button>
+    <button class="herr" data-accion="imagen"><svg class="i"><use href="#i-imagen"/></svg>Añadir imagen</button>
+    <hr>
+    <button class="herr" data-accion="resaltar"><svg class="i"><use href="#i-resaltar"/></svg>Resaltar</button>
+    <button class="herr" data-h="dibujar"><svg class="i"><use href="#i-lapiz"/></svg>Dibujar</button>
+    <button class="herr" data-accion="nota"><svg class="i"><use href="#i-nota"/></svg>Nota</button>
+    <button class="herr" data-accion="firma"><svg class="i"><use href="#i-firma"/></svg>Firmar</button>
+    <hr>
+    <button class="herr" data-accion="formulario"><svg class="i"><use href="#i-formulario"/></svg>Formulario</button>
+    <button class="herr" data-accion="paginas"><svg class="i"><use href="#i-paginas"/></svg>Páginas</button>
+    <button class="herr" data-accion="mas"><svg class="i"><use href="#i-comprimir"/></svg>Más</button>
+  </nav>
+
+  <aside class="miniaturas" aria-label="Páginas"><h2>Páginas</h2><div id="minis" style="display:grid;gap:10px"></div></aside>
+
+  <main class="lienzo" id="lienzo" aria-label="Documento"></main>
+
+  <aside class="props" id="props" aria-live="polite"></aside>
+</div>
+
+<nav class="cambiar-opcion" aria-label="Comparar opciones"><a href="opcion-a.html" aria-current="page">A</a><a href="opcion-b.html">B</a><a href="opcion-c.html">C</a></nav>
+
+<script src="comun.js"></script>
+<script>
+  const app = crearEditor();
+  const props = document.getElementById('props');
+  const $ = s => document.querySelector(s);
+  const atajos = `<div class="atajos"><div><kbd>Ctrl</kbd>+<kbd>Z</kbd> deshacer</div><div><kbd>Supr</kbd> eliminar seleccionado</div><div><kbd>Flechas</kbd> mover un poco</div><div><kbd>Ctrl</kbd>+<kbd>S</kbd> guardar PDF</div></div>`;
+  const AYUDA = {
+    seleccionar: ['Seleccionar', 'Haz clic en una imagen para moverla o cambiar su tamaño. Doble clic en un texto para editarlo.'],
+    editar: ['Editar texto e imágenes', 'Haz clic en cualquier texto del PDF para cambiarlo o borrarlo. Haz clic en una imagen para moverla, achicarla o reemplazarla.'],
+    texto: ['Añadir texto', 'Haz clic en el lugar de la página donde quieres escribir.'],
+    dibujar: ['Dibujar', 'Arrastra sobre la página para dibujar a mano alzada.']
+  };
+  function panelHerramienta(h) {
+    const [t, a] = AYUDA[h] || AYUDA.seleccionar;
+    props.innerHTML = `<h2>${t}</h2><p class="ayuda">${a}</p>` + (h === 'dibujar' ? `<div class="campo"><span>Color del trazo</span><div class="colores">${['#c62828','#1f2f8a','#1d7444','#111'].map(c=>`<button class="color" style="background:${c}" aria-label="Color ${c}" onclick="app.estado.colorTinta='${c}'"></button>`).join('')}</div></div>` : '') + atajos;
+  }
+  function panelTexto() {
+    props.innerHTML = `<h2>Formato del texto</h2><p class="ayuda">Estás editando el texto. Escribe para cambiarlo o bórralo por completo.</p>
+      <div class="campo"><span>Fuente</span><select><option>Igual que el original</option><option>Sans</option><option>Serif</option><option>Monoespaciada</option></select></div>
+      <div class="campo"><span>Tamaño</span><input type="number" value="13" min="6" max="96" onchange="app.estiloTexto('fontSize', this.value+'px')"></div>
+      <div class="campo"><span>Estilo</span><div class="fila">
+        <button class="btn btn-borde btn-icono" aria-label="Negrita" onclick="app.estiloTexto('fontWeight','700')"><svg class="i"><use href="#i-negrita"/></svg></button>
+        <button class="btn btn-borde btn-icono" aria-label="Cursiva" onclick="app.estiloTexto('fontStyle','italic')"><svg class="i"><use href="#i-cursiva"/></svg></button>
+        <button class="btn btn-borde btn-icono" aria-label="Alinear a la izquierda" onclick="app.estiloTexto('textAlign','left')"><svg class="i"><use href="#i-izquierda"/></svg></button>
+        <button class="btn btn-borde btn-icono" aria-label="Centrar" onclick="app.estiloTexto('textAlign','center')"><svg class="i"><use href="#i-centro"/></svg></button></div></div>
+      <div class="campo"><span>Color</span><div class="colores">${['#1d1d1f','#2f4bd1','#b3261e','#1d7444'].map(c=>`<button class="color" style="background:${c}" aria-label="Color ${c}" onclick="app.estiloTexto('color','${c}')"></button>`).join('')}</div></div>` + atajos;
+  }
+  function panelImagen(el) {
+    props.innerHTML = `<h2>Imagen</h2><p class="ayuda">Arrástrala para moverla. Usa las esquinas para agrandarla o achicarla sin deformarla.</p>
+      <div class="campo"><span>Tamaño</span><div class="fila"><input type="number" id="ancho" value="${el.offsetWidth}" aria-label="Ancho"><input type="number" id="alto" value="${el.offsetHeight}" aria-label="Alto"></div></div>
+      <div class="acciones">
+        <button class="btn btn-borde" onclick="app.reemplazarSeleccion()"><svg class="i"><use href="#i-reemplazar"/></svg>Reemplazar imagen</button>
+        <button class="btn btn-borde" onclick="app.toast('Recorte disponible en la versión final')"><svg class="i"><use href="#i-recortar"/></svg>Recortar</button>
+        <button class="btn btn-borde peligro" onclick="app.borrarSeleccion()"><svg class="i"><use href="#i-borrar"/></svg>Eliminar imagen</button>
+      </div>` + atajos;
+  }
+  app.on('herramienta', h => { document.querySelectorAll('.herr[data-h]').forEach(b => b.setAttribute('aria-pressed', b.dataset.h === h)); panelHerramienta(h); });
+  app.on('seleccion', s => { if (!s) return panelHerramienta(app.estado.herramienta); if (s.tipo === 'imagen') panelImagen(s.el); else panelTexto(); });
+  app.on('tamano', t => { const a = $('#ancho'), b = $('#alto'); if (a) { a.value = t.w; b.value = t.h; } });
+  app.on('zoom', z => $('#zoom').textContent = Math.round(z * 100) + ' %');
+  app.on('cambio', () => $('#estado-guardado').textContent = 'Cambios sin guardar');
+  const minis = $('#minis'); app.on('minis', () => app.pintarMinis(minis)); app.on('pagina', () => app.pintarMinis(minis)); app.pintarMinis(minis);
+
+  document.querySelectorAll('.herr[data-h]').forEach(b => b.onclick = () => app.setHerramienta(b.dataset.h));
+  const acciones = {
+    imagen: () => app.pedirImagen(), resaltar: () => app.resaltar(), firma: () => app.agregarFirma(),
+    nota: () => app.toast('Haz clic en la página para dejar una nota (versión final)'),
+    formulario: () => app.toast('Los campos del formulario se rellenan directamente sobre el PDF'),
+    paginas: () => app.toast('Vista de páginas: reordenar, girar, borrar, unir (ver opción B)'),
+    mas: () => app.toast('Más: comprimir, contraseña, marca de agua, numerar, OCR')
+  };
+  document.querySelectorAll('.herr[data-accion]').forEach(b => { b.onmousedown = e => e.preventDefault(); b.onclick = () => acciones[b.dataset.accion](); });
+  $('#abrir').onclick = app.abrir; $('#exportar').onclick = () => { app.exportar(); $('#estado-guardado').textContent = 'Guardado'; };
+  $('#deshacer').onclick = app.deshacer; $('#rehacer').onclick = app.rehacer;
+  $('#acercar').onclick = () => app.setZoom(app.estado.zoom + .1); $('#alejar').onclick = () => app.setZoom(app.estado.zoom - .1);
+  $('#tema').onclick = app.tema;
+  panelHerramienta('seleccionar');
+</script>
+</body>
+</html>

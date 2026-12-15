@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "arial",
+        "createdAt": "2026-12-15T00:57:35.945Z",
+        "reason": "Claude: Arial/Helvetica solo en campos de formulario y vista previa de marca de agua, para que coincidan con la Helvetica que se exporta al PDF; la interfaz usa la letra del sistema"
+      }
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 /* Arma las páginas del resultado sobre el PDF original, para no perder su índice, enlaces ni formulario.
    Lo que se quita se borra de verdad: ni la página ni lo que solo ella usaba quedan dentro del archivo. */
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFObject, PDFPage, PDFRawStream, PDFRef, PDFStream, PDFString, decodePDFRawStream, popGraphicsState } from 'pdf-lib';
+import { PDFArray, PDFContext, PDFDict, PDFDocument, PDFFlateStream, PDFHexString, PDFName, PDFObject, PDFPage, PDFRawStream, PDFRef, PDFStream, PDFString, decodePDFRawStream, popGraphicsState } from 'pdf-lib';
 
 const N = (s: string) => PDFName.of(s);
 const HEREDABLES = ['Resources', 'MediaBox', 'CropBox', 'Rotate'];
@@ -139,8 +139,22 @@ export async function copiarPaginas(out: PDFDocument, pdf: PDFDocument, indices:
       if (d && n !== undefined) d.set(0, copias[indices.indexOf(unicos[n])].ref);
     }
   });
+  copias.forEach((p, i) => { if (indices.indexOf(indices[i]) !== i) independizar(p); });
   if (pdf.catalog.get(N('OCProperties'))) sumarCapas(out);
   return copias;
+}
+/* Al copiar dos veces la misma página, pdf-lib comparte entre las copias el contenido, los recursos y las anotaciones:
+   lo que se añadiera a una saldría en la otra. La repetida se queda con los suyos (las fotos y fuentes siguen siendo comunes). */
+function independizar(p: PDFPage) {
+  const n = p.node, ctx = n.context, c = ctx.lookup(n.get(N('Contents')));
+  const copia = (o: PDFObject) => { const s = ctx.lookup(o); return s instanceof PDFStream ? ctx.register(s.clone(ctx)) : o; };
+  if (c instanceof PDFArray) n.set(N('Contents'), ctx.obj(c.asArray().map(copia))); else if (c instanceof PDFStream) n.set(N('Contents'), copia(n.get(N('Contents'))!));
+  const r = n.Resources();
+  if (r) { const d = r.clone(ctx); for (const [k, v] of d.entries()) { const x = ctx.lookup(v); if (x instanceof PDFDict) d.set(k, x.clone(ctx)); } n.set(N('Resources'), d); }
+  const an = n.Annots(); if (!an) return;
+  const nuevas = new Map<PDFObject, PDFRef>(), lista = an.asArray().map(o => { const a = ctx.lookup(o); if (!(a instanceof PDFDict)) return o; const ref = ctx.register(a.clone(ctx)); nuevas.set(o, ref); return ref; });
+  for (const ref of nuevas.values()) { const a = ctx.lookup(ref, PDFDict); for (const k of ['Popup', 'Parent', 'IRT']) { const x = nuevas.get(a.get(N(k))!); if (x) a.set(N(k), x); } } // las respuestas siguen a su comentario
+  n.set(N('Annots'), ctx.obj(lista));
 }
 /* Las capas de las páginas copiadas se registran en el resultado: si no, lo que estaba oculto pasaría a verse. */
 function sumarCapas(out: PDFDocument) {
@@ -166,31 +180,99 @@ export function cerrarLimpio(pdf: PDFDocument) {
   limpiarHuerfanos(pdf);
 }
 
+/* ---------- Lo que una página ya no dibuja ---------- */
+/* Muchos programas dan a todas las páginas una misma lista de recursos: la foto borrada de una seguiría dentro del archivo
+   porque otra, que no la dibuja, todavía la nombra. Aquí cada página, grupo y patrón se queda solo con lo que usa. */
+const USOS: Record<string, string> = { Do: 'XObject', gs: 'ExtGState', scn: 'Pattern', SCN: 'Pattern' };
+interface Uso { nombres: Set<string>; claro: boolean } // nombres: «XObject/I1»; claro: todo se pudo leer
+
+/** Quita de los recursos lo que ningún contenido usa. Devuelve false si algo no se pudo leer (ahí no se toca nada). */
+export function podarRecursos(pdf: PDFDocument): boolean {
+  const ctx = pdf.context, hechos = new Map<PDFDict, Uso>(), quitados = new Set<PDFObject>(); let todo = true;
+  /* Analiza un contenido con sus recursos y los recorta. Devuelve los nombres que buscan quienes no tienen recursos propios:
+     los toman de quien los dibuja, así que también cuentan como usados allí. */
+  const analizar = (contenidos: (PDFObject | undefined)[], res: PDFDict | undefined, poner: (r: PDFDict) => void, sueltos: PDFStream[] = []): Uso => {
+    const uso: Uso = { nombres: new Set(), claro: true }, arriba: Uso = { nombres: new Set(), claro: true }, leidos = new Set<PDFObject>(), porVer: string[] = [];
+    const usa = (n: string, hereda: boolean) => { if (hereda) arriba.nombres.add(n); if (!uso.nombres.has(n)) { uso.nombres.add(n); porVer.push(n); } };
+    const leer = (c: PDFObject | undefined, hereda: boolean) => {
+      const o = c && ctx.lookup(c); if (o && leidos.has(o)) return; if (o) leidos.add(o);
+      const t = textoContenido(ctx, c); if (t === null) { uso.claro = false; return; }
+      operadores(t, (op, antes) => { if (USOS[op] && antes[0] === '/') usa(`${USOS[op]}${antes}`, hereda); });
+    };
+    /* Grupo, patrón o letra dibujada: con recursos propios se analiza aparte; sin ellos, cuenta como parte de esto. */
+    const pieza = (d: PDFDict, partes: PDFObject[]) => {
+      const suyos = d.lookup(N('Resources')); if (!(suyos instanceof PDFDict)) { partes.forEach(x => leer(x, true)); return; }
+      let r = hechos.get(d);
+      if (!r) { hechos.set(d, { nombres: new Set(), claro: true }); r = analizar(partes, suyos, n => d.set(N('Resources'), n)); hechos.set(d, r); }
+      r.nombres.forEach(n => usa(n, true)); if (!r.claro) uso.claro = false;
+    };
+    const flujo = (o: PDFObject | undefined) => { if (o instanceof PDFStream && (o.dict.get(N('Subtype')) === N('Form') || o.dict.has(N('PatternType')))) pieza(o.dict, [o]); };
+    const de = (tipo: string) => { const d = res?.lookup(N(tipo)); return d instanceof PDFDict ? d : undefined; };
+    contenidos.forEach(c => leer(c, false)); sueltos.forEach(x => pieza(x.dict, [x]));
+    de('Font')?.keys().forEach(k => { // letras hechas con dibujos
+      const f = de('Font')!.lookup(k), ps = f instanceof PDFDict && f.get(N('Subtype')) === N('Type3') ? f.lookup(N('CharProcs')) : null; if (ps instanceof PDFDict) pieza(f as PDFDict, ps.values());
+    });
+    while (porVer.length) {
+      const [tipo, nombre] = porVer.pop()!.split(/\/(.*)/s), o = de(tipo)?.lookup(N(nombre));
+      if (tipo === 'ExtGState') { const m = o instanceof PDFDict ? o.lookup(N('SMask')) : null; if (m instanceof PDFDict) flujo(m.lookup(N('G'))); } else flujo(o);
+    }
+    arriba.claro = uso.claro; if (!uso.claro) todo = false;
+    if (res && uso.claro) {
+      let nuevo: PDFDict | null = null;
+      for (const tipo of ['XObject', 'ExtGState', 'Pattern']) {
+        const usados = new Set([...uso.nombres].flatMap(n => (n.startsWith(`${tipo}/`) ? [N(n.slice(tipo.length + 1))] : [])));
+        const d = de(tipo), sobran = d?.keys().filter(k => !usados.has(k)) ?? []; if (!d || !sobran.length) continue;
+        nuevo ??= res.clone(ctx); const queda = d.clone(ctx); // copia: esa lista puede ser también de otras páginas
+        sobran.forEach(k => { if (tipo === 'XObject') quitados.add(d.get(k)!); queda.delete(k); }); nuevo.set(N(tipo), queda);
+      }
+      if (nuevo) poner(nuevo);
+    }
+    return arriba;
+  };
+  for (const p of pdf.getPages()) {
+    const n = p.node, aps: PDFStream[] = [], ap = (o: PDFObject | undefined) => { if (o instanceof PDFStream) aps.push(o); else if (o instanceof PDFDict) for (const k of o.keys()) ap(o.lookup(k)); };
+    n.Annots()?.asArray().forEach(r => { const a = ctx.lookup(r); if (a instanceof PDFDict) ap(a.lookup(N('AP'))); });
+    const res = n.getInheritableAttribute(N('Resources')), r = res && ctx.lookup(res);
+    analizar([n.get(N('Contents'))], r instanceof PDFDict ? r : undefined, x => n.set(N('Resources'), x), aps);
+  }
+  // La estructura de accesibilidad puede apuntar a una imagen que ya nadie dibuja.
+  if (quitados.size) for (const [, o] of ctx.enumerateIndirectObjects()) if (o instanceof PDFDict && o.get(N('Type')) === N('OBJR') && quitados.has(o.get(N('Obj'))!)) o.delete(N('Obj'));
+  return todo;
+}
+
 /* ---------- Contenido que deja el estado gráfico abierto ---------- */
-/** q sin cerrar (positivo) o Q de más (negativo) en el contenido de una página. */
-export function estadoAbierto(p: PDFPage): number {
-  const c = p.node.Contents(); if (!c) return 0;
-  const partes = c instanceof PDFArray ? c.asArray().map(r => p.node.context.lookup(r)) : [c];
+/** Contenido de una página o de un grupo como texto (un carácter por byte). null: no se puede leer. */
+function textoContenido(ctx: PDFContext, c: PDFObject | undefined): string | null {
+  const o = c && ctx.lookup(c); if (!o) return '';
   let t = '';
-  for (const s of partes) {
+  for (const s of o instanceof PDFArray ? o.asArray().map(r => ctx.lookup(r)) : [o]) {
     if (!(s instanceof PDFStream)) continue;
-    const b = s instanceof PDFRawStream ? decodePDFRawStream(s).decode() : s.getContents();
+    let b: Uint8Array;
+    try { b = s instanceof PDFRawStream ? decodePDFRawStream(s).decode() : s instanceof PDFFlateStream ? s.getUnencodedContents() : s.getContents(); } catch { return null; }
     for (let i = 0; i < b.length; i += 8192) t += String.fromCharCode(...b.subarray(i, i + 8192));
     t += '\n';
   }
-  let hondo = 0, sobra = 0, i = 0;
+  return t;
+}
+/** Recorre los operadores de un contenido. antes: lo escrito justo antes de cada uno (su último dato). */
+function operadores(t: string, f: (op: string, antes: string) => void) {
+  let i = 0, antes = '';
   while (i < t.length) {
     const ch = t[i];
     if (ch === '%') { while (i < t.length && t[i] !== '\n' && t[i] !== '\r') i++; continue; }
     if (ch === '(') { let n = 1; i++; while (i < t.length && n) { if (t[i] === '\\') i++; else if (t[i] === '(') n++; else if (t[i] === ')') n--; i++; } continue; }
     if (ch === '<' && t[i + 1] !== '<') { const f = t.indexOf('>', i); i = f < 0 ? t.length : f + 1; continue; }
-    if (/[\s<>[\]{})]/.test(ch)) { i++; continue; }
-    let j = i + 1; while (j < t.length && !/[\s<>[\](){}/%]/.test(t[j])) j++;
+    if (/[\s\0<>[\]{})]/.test(ch)) { i++; continue; }
+    let j = i + 1; while (j < t.length && !/[\s\0<>[\](){}/%]/.test(t[j])) j++;
     const op = t.slice(i, j); i = j;
-    if (op === 'q') hondo++;
-    else if (op === 'Q') { if (hondo) hondo--; else sobra++; }
-    else if (op === 'ID') { const f = /\sEI(?=\s|$)/g; f.lastIndex = i; const m = f.exec(t); i = m ? m.index + 3 : t.length; }
+    f(op, antes); antes = op;
+    if (op === 'ID') { const f = /\sEI(?=\s|$)/g; f.lastIndex = i; const m = f.exec(t); i = m ? m.index + 3 : t.length; }
   }
+}
+/** q sin cerrar (positivo) o Q de más (negativo) en el contenido de una página. */
+export function estadoAbierto(p: PDFPage): number {
+  let hondo = 0, sobra = 0;
+  operadores(textoContenido(p.node.context, p.node.get(N('Contents'))) ?? '', op => { if (op === 'q') hondo++; else if (op === 'Q') { if (hondo) hondo--; else sobra++; } });
   return hondo || -sobra;
 }
 

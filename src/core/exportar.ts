@@ -9,7 +9,7 @@ import { nuevoId } from './tipos';
 import { archivo } from './pdf';
 import { recurso, recortarImagen } from './recursos';
 import { rotar } from './geometria';
-import { cerrarLimpio, copiarPaginas, aislar, reordenar } from './ensamblar';
+import { cerrarLimpio, copiarPaginas, aislar, podarRecursos, reordenar } from './ensamblar';
 import { aplanar, borrarZonas, leerZonas, redactarArchivo, estadoMotor, iniciarMotor, type Zona } from './motor';
 import fontkit from '@pdf-lib/fontkit';
 import { ALFABETOS, bytesRespaldo, defFuente, bytesFuente, cargarFuente, familiaCss, type Variante } from './fuentes';
@@ -287,14 +287,17 @@ async function rellenar(pdf: PDFDocument, archivoId: string, valores: Record<str
     } catch { avisos.add(`No se pudo escribir en el campo «${nombre}».`); }
   }
 }
-/* Varias casillas pueden compartir nombre («SÍ» / «NO»): se marca solo la elegida. */
+/* Varias casillas pueden compartir nombre («SÍ» / «NO»): se marca solo la elegida.
+   Si el campo trae sus valores en /Opt, los estados se llaman 0, 1… y el valor elegido es el de esa lista. */
 function marcarCasilla(form: PDFForm, c: PDFCheckBox, valor: string | boolean) {
   if (typeof valor === 'boolean') { valor ? c.check() : c.uncheck(); return; }
-  const ws = c.acroField.getWidgets(), si = ws.map(w => w.getOnValue()).find(v => v && (v.decodeText() === valor || v.asString() === `/${valor}`));
-  if (valor && !si) { c.check(); return; }
+  const ws = c.acroField.getWidgets(), opciones = c.acroField.getExportValues() ?? [];
+  const estados = ws.map(w => w.getOnValue()), esa = estados.findIndex((v, i) => !!v && opciones[i]?.decodeText() === valor);
+  const si = estados[esa] ?? estados.find(v => v && (v.decodeText() === valor || v.asString() === `/${valor}`));
+  if (valor && !si) { if (ws.length > 1) throw new Error('Ninguna casilla tiene ese valor'); c.check(); return; }
   const v = valor ? si! : PDFName.of('Off');
   c.acroField.dict.set(PDFName.of('V'), v);
-  ws.forEach(w => w.setAppearanceState(w.getOnValue() === v ? v : PDFName.of('Off')));
+  ws.forEach((w, i) => w.setAppearanceState(estados[i] === v && (esa < 0 || !valor || i === esa || opciones[i]?.decodeText() === valor) ? v : PDFName.of('Off')));
   form.markFieldAsDirty(c.ref);
 }
 /* Dibuja lo escrito en un campo. Si su letra no alcanza (otros alfabetos, símbolos), se compone aparte y solo para ese campo. */
@@ -402,7 +405,10 @@ export async function exportarDocumento(d: Documento): Promise<Resultado> {
     else (ajenas.get(clave) ?? ajenas.set(clave, []).get(clave)!).push(p);
   }
   const paginaDe = new Map<string, PDFPage>();
+  let seQuito = d.quitar.length > 0 || !!d.marcadasFuera?.length; // hay contenido original que no debe quedar en el archivo
+  const faltan = (pdf: PDFDocument, indices: Iterable<number>) => { if (new Set(indices).size < pdf.getPageCount()) seQuito = true; };
   if (base) {
+    faltan(out, propias.values());
     const ids = d.paginas.filter(p => propias.has(p.id)).map(p => p.id);
     reordenar(out, ids.map(id => propias.get(id)!)).forEach((pg, i) => paginaDe.set(ids[i], pg));
   }
@@ -414,6 +420,7 @@ export async function exportarDocumento(d: Documento): Promise<Resultado> {
       catch { try { pdf = await PDFDocument.load(await aplanar(await (await conValores()).save({ updateFieldAppearances: false }), false, true), { updateMetadata: false }); } catch { pdf = await conValores(); quitarOcultos(pdf); try { pdf.getForm().flatten(); } catch { /* se quedan como campos */ } } }
       avisos.add(archivoDe(clave) === (base && archivoDe(base)) ? 'En las páginas duplicadas, los campos del formulario quedaron fijos con lo que tienen escrito.' : `Los campos del formulario de «${archivo(archivoDe(clave)).nombre}» quedaron fijos con lo que tienen escrito.`);
     }
+    faltan(pdf, paginas.map(p => (p.origen as { indice: number }).indice));
     // Una sola copia por origen: las fuentes e imágenes compartidas no se repiten en cada página.
     (await copiarPaginas(out, pdf, paginas.map(p => (p.origen as { indice: number }).indice))).forEach((pg, i) => paginaDe.set(paginas[i].id, pg));
   }
@@ -453,6 +460,7 @@ export async function exportarDocumento(d: Documento): Promise<Resultado> {
 
   out.setProducer('Editor PDF'); out.setModificationDate(new Date());
   if (d.nombre) try { if (!out.getTitle()) out.setTitle(d.nombre.replace(/\.pdf$/i, '')); } catch { /* nada */ }
+  let revisado = !seQuito || podarRecursos(out);
   cerrarLimpio(out);
   let bytes: Uint8Array;
   try { bytes = await out.save({ useObjectStreams: true }); }
@@ -473,11 +481,16 @@ export async function exportarDocumento(d: Documento): Promise<Resultado> {
       const dichos: string[] = [];
       for (const f of fuera) { dichos.push(...f.textos); const a = f.archivo && archivo(f.archivo); if (a) dichos.push(...await leerZonas(a.id, a.bytes, f.indice, f.zonas.map(z => ({ ...z, que: 'todo' })))); }
       const r = await borrarZonas(bytes, sensibles, dichos); bytes = r.bytes;
+      if (haySensibles) { // la foto entera puede seguir a nombre de otra página que no la dibuja
+        const pdf = await PDFDocument.load(bytes, { updateMetadata: false }); revisado = podarRecursos(pdf); cerrarLimpio(pdf);
+        bytes = await pdf.save({ useObjectStreams: true, updateFieldAppearances: false });
+      }
       if (r.adjuntos) avisos.add(`Se quit${r.adjuntos === 1 ? 'ó 1 archivo adjunto' : `aron ${r.adjuntos} archivos adjuntos`} del PDF, porque podía${r.adjuntos === 1 ? '' : 'n'} repetir los datos borrados.`);
       if (r.escondidos) avisos.add('Junto a lo borrado sigue texto escondido detrás de otra celda, que no se ve pero se puede copiar. Deshaz, marca también la celda de al lado y guarda otra vez.');
       if (r.parciales) avisos.add('Un dibujo o logotipo quedó cubierto solo en parte, y su trazo completo sigue dentro del archivo. Si también es un dato sensible, marca una zona que lo cubra entero y guarda otra vez.');
     }
     catch { if (haySensibles) throw new ErrorExportar('Este equipo no puede cargar el motor que borra datos sensibles, así que no se guardó nada: solo quedarían tapados. Quita las zonas marcadas o guarda desde otro equipo.'); avisos.add('No se pudo revisar si el índice o las propiedades del PDF repiten los datos de las páginas que quitaste.'); }
+    if (haySensibles && !revisado) avisos.add('Una parte del PDF no se pudo revisar por dentro: podría conservar una imagen de lo borrado. Para enviarlo con seguridad, usa «Guardar páginas como imágenes» en Más.');
     if (haySensibles) avisos.add('Datos borrados. Si se repetían en el índice o en las propiedades del PDF, también se quitaron. Revisa el nombre del archivo y las demás páginas.');
   }
   return { bytes, avisos: [...avisos] };

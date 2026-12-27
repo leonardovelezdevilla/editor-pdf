@@ -32,6 +32,8 @@ function cierre(claude: boolean): Plugin {
 // base relativa: funciona en GitHub Pages, en velezdevilla.com/pdf y en el artifact.
 export default defineConfig(({ mode }) => ({
   base: './',
+  // La versión «legacy» de pdf.js incluye lo que les falta a los navegadores de hace más de unos meses.
+  resolve: { alias: [{ find: /^pdfjs-dist$/, replacement: 'pdfjs-dist/legacy/build/pdf.min.mjs' }] },
   plugins: [react(), cierre(mode === 'claude')],
   optimizeDeps: { exclude: ['mupdf'] },
   worker: { format: 'es' },

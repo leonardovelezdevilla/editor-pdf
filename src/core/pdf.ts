@@ -2,7 +2,7 @@
 import * as pdfjs from 'pdfjs-dist';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import type { EstiloTexto, Pagina, Rect } from './tipos';
 import { nuevoId } from './tipos';
 import { EN_CLAUDE, FabricaRecursos } from './entorno';

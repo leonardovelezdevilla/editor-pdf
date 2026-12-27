@@ -98,7 +98,7 @@ function Atajos() {
     };
     // Soltar un archivo en cualquier parte lo abre aquí; sin esto, el navegador cambiaría de página.
     const sobre = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); };
-    const soltar = (e: DragEvent) => { if (e.defaultPrevented || !e.dataTransfer?.files.length) return; e.preventDefault(); if (!document.querySelector('dialog[open]')) ed.abrirArchivos([...e.dataTransfer.files], ed.doc.paginas.length > 0); };
+    const soltar = (e: DragEvent) => { if (e.defaultPrevented || !e.dataTransfer?.files.length) return; e.preventDefault(); if (!document.querySelector('dialog[open]')) ed.recibir([...e.dataTransfer.files]); };
     window.addEventListener('dragover', sobre); window.addEventListener('drop', soltar);
     // Chrome solo permite copiar sin texto seleccionado si se avisa aquí.
     const antes = (e: Event) => { if (ed.seleccion.length) e.preventDefault(); };

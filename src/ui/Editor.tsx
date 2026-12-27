@@ -1,22 +1,22 @@
 /* Contexto del editor: estado del documento, estado de la interfaz y acciones. */
 import { flushSync } from 'react-dom';
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
-import { reductor, estadoInicial, docVacio, type Accion, type Estado } from '../core/estado';
+import { reductor, estadoInicial, docVacio, soloAbierto, type Accion, type Estado } from '../core/estado';
 import { conPaginas, ESTILO_TEXTO, nuevoId, type Corte, type Documento, type EstiloTexto, type Herramienta, type Obj, type Pagina, type Rect } from '../core/tipos';
 import { abrirPdf, archivo, buscarEnPagina, ErrorContrasena, normalizar, olvidarArchivo, tieneFirmaDigital, paginaPdf, todosLosArchivos } from '../core/pdf';
 import { ErrorImagen, guardarRecurso, importarImagen, quitarRecursos, recurso, todosLosRecursos } from '../core/recursos';
 import { ErrorExportar, exportarDocumento } from '../core/exportar';
-import { guardarCopia, leerCopia, listarCopias, borrarCopia, copiaOcupada, ocuparCopia, type ResumenCopia } from '../core/autoguardado';
+import { guardarCopia, leerCopia, listarCopias, borrarCopia, copiaOcupada, ocuparCopia, enUso, sinCopia, type ResumenCopia } from '../core/autoguardado';
 import { descifrar, iniciarMotor } from '../core/motor';
 import { altoTexto, trozosDeTexto } from './texto';
 import { cargarFuente } from '../core/fuentes';
-import { EN_CLAUDE, ErrorGuardar, guardarAjuste, guardarArchivo, leerAjuste } from '../core/entorno';
-import { ENTERA, enderezar, recortada, AVISO_ZONA, bajoZona } from '../core/geometria';
+import { EN_CLAUDE, ErrorGuardar, guardarAjuste, guardarArchivo, leerAjuste, nombreEditado } from '../core/entorno';
+import { ENTERA, enderezar, recortada, AVISO_ZONA, bajoZona, zoomDePantalla } from '../core/geometria';
 import { RELLENO_INICIAL, type Relleno } from '../core/relleno';
 
 /** dura: milisegundos en pantalla (0 = hasta que se cierre). */
 export interface Aviso { id: number; dura: number; texto: string; tipo?: 'ok' | 'error' | 'info'; accion?: { texto: string; fn: () => void } }
-export type Dialogo = null | { tipo: 'firma' } | { tipo: 'clave'; archivo: File; incorrecta: boolean; agregar: boolean; cola: File[] } | { tipo: 'proteger' } | { tipo: 'marca' } | { tipo: 'numerar' } | { tipo: 'ayuda' } | { tipo: 'herramientas' } | { tipo: 'abrir'; archivos: File[] } | { tipo: 'comprimir' } | { tipo: 'fijar' } | { tipo: 'reemplazar' } | { tipo: 'dividir' } | { tipo: 'ocr' } | { tipo: 'excel' };
+export type Dialogo = null | { tipo: 'firma' } | { tipo: 'clave'; archivo: File; incorrecta: boolean; agregar: boolean; cola: File[] } | { tipo: 'proteger' } | { tipo: 'marca' } | { tipo: 'numerar' } | { tipo: 'ayuda' } | { tipo: 'herramientas' } | { tipo: 'abrir'; archivos: File[] } | { tipo: 'soltar'; archivos: File[] } | { tipo: 'comprimir' } | { tipo: 'fijar' } | { tipo: 'reemplazar' } | { tipo: 'dividir' } | { tipo: 'ocr' } | { tipo: 'excel' };
 
 export interface Resultados { q: string; /** rects: una frase puede ocupar varias líneas. */
   lista: { pagina: string; rects: Rect[] }[]; i: number }
@@ -52,11 +52,15 @@ interface Ctx {
   dialogo: Dialogo; setDialogo: (d: Dialogo) => void;
   ocupado: string | null; setOcupado: (s: string | null) => void;
   guardado: boolean;
+  /** Se entregó como descarga: el navegador no dice si terminó. */
+  descargado: boolean;
   busqueda: Resultados | null; buscar: (q: string) => Promise<void>; siguienteResultado: (paso: number) => void; cerrarBusqueda: () => void;
   /** Trabajos sin guardar de otras veces. */
   copias: ResumenCopia[]; recuperar: (id: string) => void; descartarCopia: (id: string) => void; cerrarDocumento: (sinPreguntar?: boolean) => void; olvidarCopiados: () => void;
   /** Si hay cambios sin guardar, pregunta antes de reemplazar el documento (salvo con sinPreguntar). */
   abrirArchivos: (archivos: File[], agregar?: boolean, sinPreguntar?: boolean) => Promise<void>;
+  /** Archivos soltados sobre la ventana: con un documento abierto, pregunta si añadirlos o abrirlos en su lugar. */
+  recibir: (archivos: File[]) => void;
   /** Aviso con «Deshacer» para la acción que se acaba de despachar. */
   avisarDeshacer: (texto: string) => void;
   abrirConClave: (f: File, clave: string, agregar: boolean, cola: File[]) => Promise<void>;
@@ -159,11 +163,17 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   // Documento tal como está en el último archivo guardado o abierto (null: nunca se guardó así).
   const [docGuardado, setDocGuardadoS] = useState<Documento | null>(null);
   const docGuardadoRef = useRef<Documento | null>(null);
+  const [docDescargado, setDocDescargado] = useState<Documento | null>(null);
   const setDocGuardado = useCallback((d: Documento | null) => { docGuardadoRef.current = d; setDocGuardadoS(d); }, []);
   const sinGuardar = useCallback(() => { const d = estadoRef.current.doc; return d.paginas.length > 0 && d !== docGuardadoRef.current; }, []);
+  // Abrir un texto del PDF para editarlo no es un cambio hasta que se escribe algo.
+  const [escribio, setEscribio] = useState(false);
+  useEffect(() => { setEscribio(false); if (!editando) return; const f = (e: Event) => { if ((e.target as HTMLElement).closest?.('.texto-editable')) setEscribio(true); }; document.addEventListener('input', f); return () => document.removeEventListener('input', f); }, [editando]);
+  const guardado = !doc.paginas.length || doc === docGuardado || (!!editando && !escribio && estado.base !== null && estado.base === docGuardado && soloAbierto(estado.base, doc, editando));
   const idCopia = useRef(''), soltarCopia = useRef<() => void>(() => {});
   const miCopia = useRef(false);    // la copia del navegador es de este documento
   const avisoCopia = useRef(false); // ya se explicó por qué no hay copia
+  const enDescarga = useRef(false); // se descargó, sin saber si terminó: la copia se conserva aunque se cierre el documento
   const avisoN = useRef(0);
 
   const avisar = useCallback((texto: string, tipo: Aviso['tipo'] = 'ok', accion?: Aviso['accion']) => {
@@ -178,7 +188,13 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     if (h !== 'seleccionar' && h !== 'editar') seleccionar([]);
     if (h === 'editar') iniciarMotor();
   }, []);
-  const setZoom = useCallback((z: number | ((z: number) => number)) => { fijarAncla(); setZoomS(v => Math.min(4, Math.max(0.25, Math.round((typeof z === 'function' ? z(v) : z) * 100) / 100))); }, []);
+  const zoomLibre = useRef(false); // la persona eligió el zoom: ya no se ajusta solo
+  const setZoom = useCallback((z: number | ((z: number) => number)) => { zoomLibre.current = true; fijarAncla(); setZoomS(v => Math.min(4, Math.max(0.25, Math.round((typeof z === 'function' ? z(v) : z) * 100) / 100))); }, []);
+  useEffect(() => { // girar el teléfono o achicar la ventana vuelve a ajustar la página, si no se eligió otro zoom
+    let antes = innerWidth;
+    const f = () => { const w = innerWidth, ps = estadoRef.current.doc.paginas; if (w === antes || (w >= 760 && antes >= 760)) return; antes = w; if (!zoomLibre.current && ps.length) setZoomS(zoomDePantalla(ps, w)); };
+    window.addEventListener('resize', f); return () => window.removeEventListener('resize', f);
+  }, []);
   avisarZona.current = () => avisar(AVISO_ZONA, 'info');
   const tapados = (objs: Obj[]) => { if (!objs.some(o => bajoZona(o, estadoRef.current.doc.quitar))) return false; avisar(AVISO_ZONA, 'info'); return true; };
   const tapadosRef = useRef(tapados); tapadosRef.current = tapados;
@@ -208,11 +224,11 @@ export function EditorProvider({ children }: { children: ReactNode }) {
   /* ---------- Abrir ---------- */
   const cargarDocumento = useCallback((nuevo: Documento, op: { guardado?: boolean; copia?: string } = {}) => {
     // Al reemplazar un documento su copia automática ya no hace falta: se guardó, o se eligió no guardarlo.
-    if (miCopia.current && idCopia.current !== op.copia) borrarCopia(idCopia.current);
+    if (miCopia.current && idCopia.current !== op.copia && !enDescarga.current) borrarCopia(idCopia.current);
     soltarCopia.current(); idCopia.current = op.copia ?? nuevoId('c'); soltarCopia.current = ocuparCopia(idCopia.current);
-    miCopia.current = !!op.copia; avisoCopia.current = false;
+    miCopia.current = !!op.copia; avisoCopia.current = enDescarga.current = false;
     despachar({ t: 'cargar', doc: nuevo }); setDocGuardado(op.guardado ? nuevo : null);
-    if (innerWidth < 760 && nuevo.paginas[0]) { const p = nuevo.paginas[0]; setZoomS(Math.max(0.25, Math.min(1, (innerWidth - 112) / (p.giro % 180 ? p.alto : p.ancho)))); } // en el teléfono, la página entra a lo ancho
+    zoomLibre.current = false; if (innerWidth < 760 && nuevo.paginas[0]) setZoomS(zoomDePantalla(nuevo.paginas, innerWidth)); // en el teléfono, la página entra a lo ancho
     seleccionar([]); setEditando(null); setPaginaActual(0); destino.n = null; setBusqueda(null);
   }, [setDocGuardado]);
   const selloRef = useRef(sello); selloRef.current = sello;
@@ -379,6 +395,19 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     return exportarDocumento(paginas ? conPaginas(d, d.paginas.filter(p => paginas.includes(p.id))) : d);
   }, []);
 
+  /* Copia del trabajo en el navegador. Datos protegidos o tachados: no se dejan sin proteger. Devuelve por qué no se pudo, si no se pudo. */
+  const copiarAhora = useCallback(async (d: Documento, descargado = false): Promise<'protegido' | 'sin espacio' | null> => {
+    if (sinCopia(d, id => !!archivo(id)?.confidencial)) {
+      if (miCopia.current) { miCopia.current = false; borrarCopia(idCopia.current); }
+      return 'protegido';
+    }
+    const usa = enUso(d);
+    const archivos = [...todosLosArchivos().values()].filter(a => usa.has(a.id)).map(a => ({ id: a.id, nombre: a.nombre, bytes: a.bytes }));
+    const recursos = [...todosLosRecursos().entries()].filter(([id]) => usa.has(id)).map(([id, r]) => ({ id, bytes: r.bytes, mime: r.mime, ancho: r.ancho, alto: r.alto }));
+    miCopia.current = true; enDescarga.current = descargado;
+    return (await guardarCopia(idCopia.current, { doc: d, archivos, recursos, fecha: Date.now(), descargado })) ? null : 'sin espacio';
+  }, []);
+
   const guardando = useRef(false), ultimoGuardado = useRef(0);
   const guardarPdf = useCallback(async (op: OpGuardar = {}): Promise<boolean> => {
     if (guardando.current) return false;
@@ -390,20 +419,24 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     try {
       let { bytes, avisos: av } = await generar(d, op.paginas);
       if (op.transformar) bytes = await op.transformar(bytes);
-      const nombre = op.nombre ?? (d.nombre ? d.nombre.replace(/(\.pdf)?$/i, '-editado.pdf') : 'documento-editado.pdf');
-      const blob = new Blob([bytes as BlobPart], { type: 'application/pdf' });
-      if (!(await guardarArchivo(blob, nombre))) return false;
+      const blob = new Blob([bytes as BlobPart], { type: 'application/pdf' }), r = await guardarArchivo(blob, op.nombre ?? nombreEditado(d.nombre));
+      if (!r) { avisar('No se guardó: cancelaste antes de terminar. Tus cambios siguen aquí.', 'info'); return false; }
       ultimoGuardado.current = Date.now();
-      if (!op.paginas && !op.copia) {
-        setDocGuardado(d);
-        if (miCopia.current) { miCopia.current = false; borrarCopia(idCopia.current); } // ya está en un archivo: no se deja copia en el equipo
+      const olvidar = () => { if (miCopia.current) { miCopia.current = enDescarga.current = false; borrarCopia(idCopia.current); } };
+      const entero = !op.paginas && !op.copia; let conCopia = false;
+      if (entero) {
+        setDocGuardado(d); setDocDescargado(r.descarga ? d : null);
+        if (r.descarga && !op.transformar) conCopia = (await copiarAhora(d, true)) === null; else olvidar(); // ya está en un archivo (o se protegió con contraseña): no se deja copia en el equipo
       }
       av.forEach(a => avisar(a, 'info'));
-      avisar(`Guardado: «${nombre}» (${pesoLegible(bytes.length)})`);
+      const que = `«${r.nombre}» (${pesoLegible(bytes.length)})`, id = idCopia.current;
+      if (!r.descarga) avisar(`Guardado: ${que}`);
+      else if (conCopia) avisar(`Descarga iniciada: ${que}. Por si la cancelaste, queda una copia en este navegador hasta mañana.`, 'ok', { texto: 'Borrar la copia', fn: () => { if (idCopia.current !== id) borrarCopia(id); else if (enDescarga.current) olvidar(); } });
+      else avisar(`Descarga iniciada: ${que}.${entero ? ' Comprueba que terminó antes de cerrar.' : ''}`);
       return true;
     } catch (e) { console.error(e); avisar(e instanceof ErrorExportar || e instanceof ErrorGuardar ? e.message : 'No se pudo generar el PDF. Tus cambios siguen aquí; prueba de nuevo.', 'error'); return false; }
     finally { guardando.current = false; setOcupado(null); }
-  }, [avisar, generar, setDocGuardado, terminarEdicion]);
+  }, [avisar, copiarAhora, generar, setDocGuardado, terminarEdicion]);
 
   const imprimir = useCallback(async () => {
     if (EN_CLAUDE) { avisar('Claude no deja imprimir desde aquí. Guarda el PDF, ábrelo e imprime desde allí.', 'info'); return; }
@@ -467,24 +500,16 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     avisar('Ese trabajo está abierto en otra pestaña. Sigue allí, o ciérrala para recuperarlo aquí.', 'info'); listarCopias().then(setCopias); return true;
   }, [avisar]);
   useEffect(() => {
-    if (!doc.paginas.length || doc === docGuardado) return;
+    if (guardado) return;
     const t = setTimeout(async () => {
       if (!sinGuardar()) return;
       const avisarUnaVez = (texto: string) => { if (!avisoCopia.current) { avisoCopia.current = true; avisar(texto, 'info'); } };
-      // Datos protegidos o tachados: no se dejan sin proteger en el navegador.
-      const enUso = new Set(doc.paginas.flatMap(p => (p.origen.tipo === 'pdf' ? [p.origen.archivo] : [])));
-      if (doc.quitar.some(q => q.que === 'todo') || [...enUso].some(id => archivo(id)?.confidencial)) {
-        if (miCopia.current) { miCopia.current = false; borrarCopia(idCopia.current); }
-        avisarUnaVez('Por seguridad, este documento no se guarda en el navegador mientras trabajas. Guarda el PDF antes de cerrar.');
-        return;
-      }
-      const archivos = [...todosLosArchivos().values()].map(a => ({ id: a.id, nombre: a.nombre, bytes: a.bytes }));
-      const recursos = [...todosLosRecursos().entries()].map(([id, r]) => ({ id, bytes: r.bytes, mime: r.mime, ancho: r.ancho, alto: r.alto }));
-      miCopia.current = true;
-      if (!(await guardarCopia(idCopia.current, { doc, archivos, recursos, fecha: Date.now() }))) avisarUnaVez('El navegador no tiene espacio para la copia automática. Guarda el PDF con frecuencia.');
+      const no = await copiarAhora(doc);
+      if (no === 'protegido') avisarUnaVez('Por seguridad, este documento no se guarda en el navegador mientras trabajas. Guarda el PDF antes de cerrar.');
+      if (no === 'sin espacio') avisarUnaVez('El navegador no tiene espacio para la copia automática. Guarda el PDF con frecuencia.');
     }, 1500);
     return () => clearTimeout(t);
-  }, [avisar, doc, docGuardado, sinGuardar]);
+  }, [avisar, copiarAhora, doc, guardado, sinGuardar]);
   const recuperar = useCallback(async (id: string) => {
     if (await ocupadaEnOtra(id)) return;
     setOcupado('Recuperando…');
@@ -505,7 +530,6 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     cargarDocumento(docVacio(), { guardado: true }); liberar(a, b); setHerramienta('seleccionar'); setVista('documento');
   }, [cargarDocumento, liberar, setHerramienta, setVista, sinGuardar]);
 
-  const guardado = !doc.paginas.length || doc === docGuardado;
   useEffect(() => {
     const f = (e: BeforeUnloadEvent) => { if (estadoRef.current.doc.paginas.length) terminarRef.current(); if (!guardado || sinGuardar()) e.preventDefault(); };
     window.addEventListener('beforeunload', f); return () => window.removeEventListener('beforeunload', f);
@@ -515,10 +539,10 @@ export function EditorProvider({ children }: { children: ReactNode }) {
     estado, doc, despachar, herramienta, setHerramienta, seleccion, seleccionar, editando, setEditando, zoom, setZoom,
     paginaActual, setPaginaActual, irAPagina, vista, setVista, estiloNuevo, setEstiloNuevo, tinta, setTinta, colorMarca, setColorMarca, imitarCercano, setImitarCercano, cuentagotas, setCuentagotas, sello, setSello,
     relleno, setRelleno, copiar, pegar, hayCopiados: copiados.length > 0, menu, setMenu, recorte, setRecorte, empezarRecorte, aplicarRecorte,
-    avisos, avisar, cerrarAviso, dialogo, setDialogo, ocupado, setOcupado, guardado, busqueda, buscar, siguienteResultado, cerrarBusqueda,
-    copias, recuperar, descartarCopia, cerrarDocumento, olvidarCopiados, abrirArchivos: (l, a, s) => abrirArchivos(l, a, s), avisarDeshacer, terminarEdicion, abrirConClave: (f, c, a, cola) => abrirArchivos([f], a, true, c, cola), elegirArchivos, nuevoEnBlanco, insertarImagen, elegirImagen,
+    avisos, avisar, cerrarAviso, dialogo, setDialogo, ocupado, setOcupado, guardado, descargado: doc === docDescargado, busqueda, buscar, siguienteResultado, cerrarBusqueda,
+    copias, recuperar, descartarCopia, cerrarDocumento, olvidarCopiados, abrirArchivos: (l, a, s) => abrirArchivos(l, a, s), recibir: l => (estadoRef.current.doc.paginas.length ? setDialogo({ tipo: 'soltar', archivos: l }) : abrirArchivos(l)), avisarDeshacer, terminarEdicion, abrirConClave: (f, c, a, cola) => abrirArchivos([f], a, true, c, cola), elegirArchivos, nuevoEnBlanco, insertarImagen, elegirImagen,
     agregarObjetos, pegarLargo, borrarSeleccion, duplicarSeleccion, guardarPdf, imprimir, paginaDeTrabajo
-  }), [estado, doc, herramienta, setHerramienta, seleccion, editando, zoom, setZoom, paginaActual, irAPagina, vista, estiloNuevo, tinta, colorMarca, imitarCercano, setImitarCercano, cuentagotas, sello, relleno, setRelleno, copiar, pegar, copiados, menu, recorte, setRecorte, empezarRecorte, aplicarRecorte, avisos, avisar, cerrarAviso, dialogo, ocupado, guardado, busqueda, buscar, siguienteResultado, cerrarBusqueda, copias, avisarDeshacer, terminarEdicion, cerrarDocumento, olvidarCopiados, recuperar, descartarCopia, abrirArchivos, elegirArchivos, nuevoEnBlanco, insertarImagen, elegirImagen, agregarObjetos, borrarSeleccion, duplicarSeleccion, guardarPdf, imprimir, paginaDeTrabajo]);
+  }), [estado, doc, herramienta, setHerramienta, seleccion, editando, zoom, setZoom, paginaActual, irAPagina, vista, estiloNuevo, tinta, colorMarca, imitarCercano, setImitarCercano, cuentagotas, sello, relleno, setRelleno, copiar, pegar, copiados, menu, recorte, setRecorte, empezarRecorte, aplicarRecorte, avisos, avisar, cerrarAviso, dialogo, ocupado, guardado, docDescargado, busqueda, buscar, siguienteResultado, cerrarBusqueda, copias, avisarDeshacer, terminarEdicion, cerrarDocumento, olvidarCopiados, recuperar, descartarCopia, abrirArchivos, elegirArchivos, nuevoEnBlanco, insertarImagen, elegirImagen, agregarObjetos, borrarSeleccion, duplicarSeleccion, guardarPdf, imprimir, paginaDeTrabajo]);
 
   const valorRef = useRef(valor); valorRef.current = valor;
   const vivo = useMemo(() => new Proxy({} as Ctx, { get: (_, k) => valorRef.current[k as keyof Ctx] }), []);

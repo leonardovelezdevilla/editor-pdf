@@ -1,7 +1,7 @@
 /* Diálogos: firma, contraseña, proteger, marca de agua, numerar, más herramientas y ayuda. */
 import { useEffect, useRef, useState } from 'react';
 import { Dialogo, ErrorTexto } from './Dialogo';
-import { AbrirDialogo, ComprimirDialogo, DividirDialogo, FijarDialogo, OcrDialogo, ExcelDialogo, ReemplazarDialogo } from './DialogosCopia';
+import { AbrirDialogo, ComprimirDialogo, DividirDialogo, FijarDialogo, OcrDialogo, ExcelDialogo, ReemplazarDialogo, SoltarDialogo } from './DialogosCopia';
 import { Numero, Rango, flechas } from './controles';
 import { useEditor } from './Editor';
 import { Icono } from './Icono';
@@ -9,7 +9,7 @@ import { Colores } from './Paneles';
 import { ErrorImagen, canvasARecurso, importarImagen } from '../core/recursos';
 import { cifrar } from '../core/motor';
 import { exportarDocumento, ErrorExportar } from '../core/exportar';
-import { EN_CLAUDE, ErrorGuardar, guardarAjuste, guardarArchivo, leerAjuste } from '../core/entorno';
+import { EN_CLAUDE, ErrorGuardar, guardarAjuste, guardarArchivo, leerAjuste, textoEntrega } from '../core/entorno';
 import { crearZip } from '../core/zip';
 import { abrirPdf, renderizar, olvidarArchivo } from '../core/pdf';
 import { ESTILO_TEXTO, nuevoId, type Obj, type ObjTexto } from '../core/tipos';
@@ -208,10 +208,12 @@ function HerramientasDialogo() {
         imagenes.push({ nombre: `${base}-pagina-${String(i).padStart(cifras, '0')}.png`, bytes: new Uint8Array(await blob.arrayBuffer()) }); c.width = c.height = 0;
       }
       const una = imagenes.length === 1;
-      if (await guardarArchivo(una ? new Blob([imagenes[0].bytes as BlobPart], { type: 'image/png' }) : crearZip(imagenes), una ? imagenes[0].nombre : `${base}-imagenes.zip`)) ed.avisar(una ? 'Imagen guardada.' : `${imagenes.length} imágenes guardadas en un archivo ZIP.`);
+      const r = await guardarArchivo(una ? new Blob([imagenes[0].bytes as BlobPart], { type: 'image/png' }) : crearZip(imagenes), una ? imagenes[0].nombre : `${base}-imagenes.zip`);
+      if (r) ed.avisar(textoEntrega(r, una ? 'Imagen guardada.' : `${imagenes.length} imágenes guardadas en un archivo ZIP.`));
     } catch (e) { ed.avisar(e instanceof ErrorExportar || e instanceof ErrorGuardar ? e.message : 'No se pudieron crear las imágenes.', 'error'); } finally { olvidarArchivo('tmp-imagenes'); ed.setOcupado(null); }
   };
   const items: [string, string, string, () => void][] = [
+    ['descargar', 'Guardar PDF', ed.guardado ? 'Descarga el documento en tu equipo (Ctrl+S).' : 'Tienes cambios sin guardar (Ctrl+S).', ir(() => ed.guardarPdf())],
     ['reemplazar', 'Buscar y reemplazar', 'Cambia una palabra en todo el documento.', ir(() => ed.setDialogo({ tipo: 'reemplazar' }))],
     ['ocr', 'Reconocer texto', 'Vuelve editable un escaneo o una foto.', ir(() => ed.setDialogo({ tipo: 'ocr' }))],
     ['tabla', 'Pasar tablas a Excel', 'Copia los datos a una hoja de cálculo.', ir(() => ed.setDialogo({ tipo: 'excel' }))],
@@ -242,7 +244,7 @@ function AyudaDialogo() {
     ['V · E · T · I', 'Seleccionar · Editar · Texto · Imagen'], ['H · D · R · N · M', 'Resaltar · Dibujar · Formas · Nota · Rellenar'], ['Intro', 'Poner lo elegido en el centro de la página (texto, nota, marca o firma)'], ['Arrastrar sobre el texto', 'Elegirlo para copiar, resaltar o tachar'], ['Supr', 'Eliminar lo seleccionado'], ['Flechas (Mayús)', 'Mover 1 pt (10 pt)'], ['Ctrl + D', 'Duplicar'], ['Arrastrar desde un hueco', 'Seleccionar varios (Mayús suma)'], ['Doble clic en una imagen', 'Recortar'], ['Re Pág / Av Pág, Inicio / Fin', 'Cambiar de página'], ['Ctrl + C / X / V', 'Copiar, cortar y pegar (también en otra página o una imagen)'], ['Clic derecho', 'Menú de acciones'], ['Esc', 'Terminar o cancelar']];
   return (
     <Dialogo titulo="Ayuda y atajos" ancho={560}>
-      <p>Abre un PDF, elige una herramienta a la izquierda y trabaja sobre la página. Pulsa <strong>Guardar PDF</strong> cuando termines: se descarga un archivo nuevo y el original no cambia. Nada se sube a internet: todo se hace en este navegador, y mientras trabajas queda una copia en este equipo por si cierras la pestaña; se borra al guardar. Los PDF con contraseña y los que tienen datos borrados no dejan copia.</p>
+      <p>Abre un PDF, elige una herramienta a la izquierda y trabaja sobre la página. Pulsa <strong>Guardar PDF</strong> cuando termines: se descarga un archivo nuevo y el original no cambia. Nada se sube a internet: todo se hace en este navegador, y mientras trabajas queda una copia en este equipo por si cierras la pestaña; se borra al guardar o, si tu navegador solo permite descargar, al día siguiente. Los PDF con contraseña y los que tienen datos borrados no dejan copia.</p>
       <table className="tabla-atajos"><tbody>{filas.map(([k, v]) => <tr key={k}><td><kbd>{k}</kbd></td><td>{v}</td></tr>)}</tbody></table>
     </Dialogo>
   );
@@ -259,6 +261,7 @@ export function Dialogos() {
     case 'numerar': return <NumerarDialogo />;
     case 'herramientas': return <HerramientasDialogo />;
     case 'ayuda': return <AyudaDialogo />;
+    case 'soltar': return <SoltarDialogo archivos={dialogo.archivos} />;
     case 'abrir': return <AbrirDialogo archivos={dialogo.archivos} />;
     case 'comprimir': return <ComprimirDialogo />;
     case 'fijar': return <FijarDialogo />;

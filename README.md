@@ -13,7 +13,8 @@ npm install
 npm run dev            # desarrollo
 npm run build          # versión web (dist)
 npm run build:claude   # versión para un artifact de claude.ai (dist-claude)
-npm run e2e            # pruebas (necesita Playwright y `npx vite preview --port 4173`)
+npm test               # pruebas del guardado, sin navegador
+npm run e2e            # pruebas en el navegador (necesita Playwright y `npx vite preview --port 4173`)
 ```
 
 Construido con React, pdf.js, pdf-lib y MuPDF.js. Licencia AGPL-3.0 (la de MuPDF).

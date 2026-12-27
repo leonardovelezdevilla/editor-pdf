@@ -112,7 +112,7 @@ const limpio = (p, n) => ok(p.errores.length === 0, `${n} sin errores ${p.errore
   ok((await claves(p)).length >= 2, 'hay copia mientras se trabaja');
   await p.goto(URL); await p.click('button:has-text("Recuperar")'); await p.waitForSelector('.pagina canvas');
   ok(await objs(p, 0).count() === 1, 'se recupera el trabajo'); await guardar(p, 'recuperado.pdf'); await p.waitForTimeout(2200);
-  ok((await claves(p)).length === 0, 'al guardar no queda copia en el equipo'); limpio(p, 'autoguardado');
+  ok((await claves(p)).length >= 2, 'una descarga puede cancelarse: la copia se conserva'); await p.click('.avisos button:has-text("Borrar la copia")'); await p.waitForTimeout(500); ok((await claves(p)).length === 0, 'y se puede borrar'); limpio(p, 'autoguardado');
   const q = await nueva(); await elegir(q, 'tests/muestras/protegido.pdf'); await q.fill('dialog[open] input[type=password]', 'abc123'); await q.click('dialog[open] button:has-text("Abrir")'); await q.waitForSelector('.pagina canvas'); await q.waitForTimeout(500); await marca(q);
   ok((await claves(q)).length === 0 && /no se guarda en el navegador/.test(await q.locator('.avisos').innerText()), 'un PDF con contraseña no deja copia y se avisa');
 }

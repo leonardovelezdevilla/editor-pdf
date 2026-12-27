@@ -97,3 +97,7 @@ export function alinear(objs: Obj[], pedido: Alineacion, giro: number, marco?: R
     }
   });
 }
+
+/** Zoom inicial: en pantallas angostas entra a lo ancho la página más ancha; en las demás, tamaño real. 108: riel, márgenes y barra de desplazamiento. */
+export const zoomDePantalla = (paginas: Pagina[], ventana: number) => (ventana >= 760 ? 1
+  : Math.max(0.25, Math.min(1, Math.floor((ventana - 108) / Math.max(...paginas.map(p => (p.giro % 180 ? p.alto : p.ancho))) * 100) / 100)));

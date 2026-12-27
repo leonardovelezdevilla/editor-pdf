@@ -10,11 +10,12 @@ import { reemplazarEnBloque } from './bloque';
 import { bloquesVivos, lineasProtegidas } from '../core/bloques';
 import { aplanar, comprimir } from '../core/motor';
 import { exportarDocumento, ErrorExportar } from '../core/exportar';
-import { ErrorGuardar, guardarArchivo } from '../core/entorno';
+import { ErrorGuardar, guardarArchivo, textoEntrega } from '../core/entorno';
 import { Cancelado, paginasSinTexto, reconocer, type Avance } from '../core/ocr';
 import { aExcel } from '../core/excel';
 import { crearZip } from '../core/zip';
 import { normalizar, paginaPdf, renderizar } from '../core/pdf';
+import { patronBusqueda } from '../core/reemplazo';
 import { cargarFuente } from '../core/fuentes';
 import { conTam, bajoZona } from '../core/geometria';
 import type { Obj, ObjTexto, Pagina, Quitar } from '../core/tipos';
@@ -37,6 +38,19 @@ export function AbrirDialogo({ archivos }: { archivos: File[] }) {
   );
 }
 
+/* ---------------- Soltar un PDF con otro abierto ---------------- */
+export function SoltarDialogo({ archivos }: { archivos: File[] }) {
+  const ed = useEditor(), que = `«${archivos[0].name}»${archivos.length > 1 ? ` y ${archivos.length - 1} más` : ''}`;
+  const hacer = (agregar: boolean) => { ed.setDialogo(null); ed.abrirArchivos(archivos, agregar); };
+  return (
+    <Dialogo titulo="¿Qué hago con este archivo?" fijo pie={<><button className="btn" onClick={() => ed.setDialogo(null)}>Cancelar</button>
+      <button className="btn btn-borde" onClick={() => hacer(false)}>Abrir en su lugar</button>
+      <button className="btn btn-primario" autoFocus data-foco onClick={() => hacer(true)}>Añadir al final</button></>}>
+      <p>Tienes abierto «{ed.doc.nombre || 'Documento'}». Puedes añadirle las páginas de {que} o cerrarlo y abrir {archivos.length > 1 ? 'los nuevos' : 'el nuevo'}.</p>
+    </Dialogo>
+  );
+}
+
 /* ---------------- Comprimir ---------------- */
 const NIVELES = [[150, 'Para correo', 'Fotos a 150 puntos por pulgada. Se ven e imprimen bien.'], [100, 'Solo pantalla', 'Fotos a 100 puntos por pulgada. El archivo más liviano.'], [0, 'Sin perder calidad', 'Solo quita lo que sobra dentro del archivo.']] as const;
 export function ComprimirDialogo() {
@@ -52,7 +66,7 @@ export function ComprimirDialogo() {
     setVa(false);
   };
   const guardar = async () => {
-    try { if (await guardarArchivo(new Blob([res!.bytes as BlobPart], { type: 'application/pdf' }), nombreCon(ed.doc.nombre, '-comprimido.pdf'))) { ed.setDialogo(null); avisosRef.current.forEach(a => ed.avisar(a, 'info')); ed.avisar(`Copia comprimida guardada (${pesoLegible(res!.bytes.length)}).`); } }
+    try { const r = await guardarArchivo(new Blob([res!.bytes as BlobPart], { type: 'application/pdf' }), nombreCon(ed.doc.nombre, '-comprimido.pdf')); if (r) { ed.setDialogo(null); avisosRef.current.forEach(a => ed.avisar(a, 'info')); ed.avisar(textoEntrega(r, `Copia comprimida guardada (${pesoLegible(res!.bytes.length)}).`)); } }
     catch (e) { setError(mensaje(e, 'No se pudo guardar la copia.')); }
   };
   const menos = res ? Math.round((1 - res.bytes.length / res.antes) * 100) : 0;
@@ -106,7 +120,8 @@ export function DividirDialogo() {
         salida.push({ nombre: `${nombre}.pdf`, bytes });
       }
       const una = salida.length === 1;
-      if (await guardarArchivo(una ? new Blob([salida[0].bytes as BlobPart], { type: 'application/pdf' }) : crearZip(salida), una ? salida[0].nombre : `${base}-dividido.zip`)) { ed.setDialogo(null); avisos.forEach(a => ed.avisar(a, 'info')); ed.avisar(una ? 'PDF guardado.' : `${salida.length} PDF guardados en un archivo ZIP.`); }
+      const r = await guardarArchivo(una ? new Blob([salida[0].bytes as BlobPart], { type: 'application/pdf' }) : crearZip(salida), una ? salida[0].nombre : `${base}-dividido.zip`);
+      if (r) { ed.setDialogo(null); avisos.forEach(a => ed.avisar(a, 'info')); ed.avisar(textoEntrega(r, una ? 'PDF guardado.' : `${salida.length} PDF guardados en un archivo ZIP.`)); }
     } catch (e) { setError(mensaje(e, 'No se pudo dividir el documento.')); }
     setVa(0);
   };
@@ -159,7 +174,7 @@ export function ExcelDialogo() {
     try {
       const { blob, filas } = await aExcel(ed.terminarEdicion().doc, [...new Set(elegidas)].map(n => n - 1));
       if (!filas) setError('Estas páginas no tienen texto. Si son escaneadas, usa antes «Reconocer texto».');
-      else if (await guardarArchivo(blob, nombreCon(ed.doc.nombre, '.xlsx'))) { ed.setDialogo(null); ed.avisar(`Excel guardado con ${filas} filas. Compáralo con el PDF: alguna columna puede necesitar ajuste.`); }
+      else { const r = await guardarArchivo(blob, nombreCon(ed.doc.nombre, '.xlsx')); if (r) { ed.setDialogo(null); ed.avisar(`${textoEntrega(r, 'Excel guardado.')} Tiene ${filas} filas. Compáralo con el PDF: alguna columna puede necesitar ajuste.`); } }
     } catch (e) { setError(mensaje(e, 'No se pudo crear el archivo de Excel.')); }
     setVa(false);
   };
@@ -178,9 +193,8 @@ export function ExcelDialogo() {
 /* ---------------- Buscar y reemplazar ---------------- */
 export function ReemplazarDialogo() {
   const ed = useEditor();
-  const [q, setQ] = useState(''), [por, setPor] = useState(''), [exacto, setExacto] = useState(false), [n, setN] = useState<number | null>(null), [protegidas, setProtegidas] = useState(0), [parecido, setParecido] = useState(false), [va, setVa] = useState(false);
-  // Busca tal cual se escribe (los signos no tienen significado especial); cualquier espacio vale por un salto de línea.
-  const patron = (t: string) => new RegExp(t.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'), exacto ? 'gu' : 'giu');
+  const [q, setQ] = useState(''), [por, setPor] = useState(''), [exacto, setExacto] = useState(false), [entera, setEntera] = useState(false), [n, setN] = useState<number | null>(null), [protegidas, setProtegidas] = useState(0), [parecido, setParecido] = useState(false), [va, setVa] = useState(false);
+  const patron = (t: string) => patronBusqueda(t, exacto, entera);
   const vivosDe = async (p: Pagina) => bloquesVivos(await bloquesDe(p), ed.doc.quitar.filter(z => z.pagina === p.id));
   useEffect(() => {
     setN(null); if (!q.trim()) return; let vivo = true;
@@ -193,7 +207,7 @@ export function ReemplazarDialogo() {
       if (vivo) { setProtegidas(prot); setN(c); setParecido(otro); }
     }, 250);
     return () => { vivo = false; clearTimeout(t); };
-  }, [q, exacto]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [q, exacto, entera]); // eslint-disable-line react-hooks/exhaustive-deps
   const reemplazar = async () => {
     setVa(true); let simples = 0; const re = patron(q), cambiados: Obj[] = [], nuevos: Obj[] = [], quitar: Quitar[] = [];
     for (const o of ed.doc.objetos) if (o.tipo === 'texto' && !bajoZona(o, ed.doc.quitar) && o.texto.search(re) >= 0) { const x: ObjTexto = { ...o, texto: o.texto.replace(re, () => por) }; cambiados.push({ ...x, ...conTam(o, o.w, altoTexto(x)) }); }
@@ -215,7 +229,8 @@ export function ReemplazarDialogo() {
         <label className="campo"><span>Buscar</span><input type="text" value={q} onChange={e => setQ(e.target.value)} autoFocus data-foco /></label>
         <label className="campo"><span>Reemplazar por</span><input type="text" value={por} onChange={e => setPor(e.target.value)} /></label>
         <label className="check-fila"><input type="checkbox" checked={exacto} onChange={e => setExacto(e.target.checked)} />Distinguir mayúsculas y minúsculas</label>
-        <p className="ayuda" role="status">{!q.trim() ? 'Cambia una palabra o frase en todo el documento. En páginas escaneadas, usa antes «Reconocer texto».' : n === null ? 'Buscando…' : n ? `Aparece ${n} ${n === 1 ? 'vez' : 'veces'}.${por ? '' : ' Si dejas vacío el segundo cuadro, se borra.'}${protegidas ? ` No se cambiará${protegidas === 1 ? '' : 'n'} ${protegidas} más, en líneas con una parte marcada para borrar.` : ''}` : protegidas ? 'Solo aparece en líneas con una parte marcada para borrar, y esas no se cambian. Quita la zona con su ✕ si quieres cambiarlas.' : parecido ? 'Aparece escrito de otra forma. Aquí cuentan las tildes: escríbelo igual que en el documento.' : 'No aparece en el documento.'}</p>
+        <label className="check-fila"><input type="checkbox" checked={entera} onChange={e => setEntera(e.target.checked)} />Solo palabras completas</label>
+        <p className="ayuda" role="status">{!q.trim() ? 'Cambia una palabra o frase en todo el documento. En páginas escaneadas, usa antes «Reconocer texto».' : n === null ? 'Buscando…' : n ? `Aparece ${n} ${n === 1 ? 'vez' : 'veces'}.${por ? '' : ' Si dejas vacío el segundo cuadro, se borra.'}${protegidas ? ` No se cambiará${protegidas === 1 ? '' : 'n'} ${protegidas} más, en líneas con una parte marcada para borrar.` : ''}` : protegidas ? 'Solo aparece en líneas con una parte marcada para borrar, y esas no se cambian. Quita la zona con su ✕ si quieres cambiarlas.' : parecido ? entera ? 'Solo aparece dentro de otras palabras o escrito de otra forma. Quita «Solo palabras completas» si quieres cambiarlo.' : 'Aparece escrito de otra forma. Aquí cuentan las tildes: escríbelo igual que en el documento.' : 'No aparece en el documento.'}</p>
       </form>
     </Dialogo>
   );

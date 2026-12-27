@@ -3,14 +3,25 @@
    en cada cambio solo se reescribe el documento. */
 import type { Documento } from './tipos';
 
+/** Archivos e imágenes que el documento usa ahora: lo de páginas ya quitadas no entra en la copia. */
+export function enUso(d: Documento): Set<string> {
+  return new Set([...d.paginas.flatMap(p => (p.origen.tipo === 'pdf' ? [p.origen.archivo] : p.origen.tipo === 'imagen' ? [p.origen.recurso] : [])), ...d.objetos.flatMap(o => (o.tipo === 'imagen' ? [o.recurso] : []))]);
+}
+/** Datos protegidos o marcados para borrar (también en páginas que luego se quitaron): no se dejan sin proteger en el navegador. */
+export const sinCopia = (d: Documento, confidencial: (archivo: string) => boolean) =>
+  d.quitar.some(q => q.que === 'todo') || !!d.marcadasFuera?.length || [...enUso(d)].some(confidencial);
+
 interface Binario { id: string; bytes: Uint8Array }
 export interface Copia {
   doc: Documento;
   archivos: (Binario & { nombre: string })[];
   recursos: (Binario & { mime: string; ancho?: number; alto?: number })[];
   fecha: number;
+  /** Ya se entregó como descarga: queda un día por si la descarga se canceló. */
+  descargado?: boolean;
 }
-export interface ResumenCopia { id: string; nombre: string; paginas: number; fecha: number }
+export interface ResumenCopia { id: string; nombre: string; paginas: number; fecha: number; descargado?: boolean }
+const UN_DIA = 24 * 60 * 60 * 1000;
 
 const BD = 'editor-pdf', ALMACEN = 'trabajo', COPIA = 'copia:', ANTIGUA = 'actual', BIN = 'bin:', CANDADO = 'editor-pdf-';
 const esCopia = (k: string) => k.startsWith(COPIA) || k === ANTIGUA;
@@ -58,7 +69,7 @@ export const guardarCopia = (id: string, c: Copia): Promise<boolean> => enFila((
     const hay = new Set(r.result.map(String));
     for (const b of [...c.archivos, ...c.recursos]) if (!hay.has(BIN + b.id)) s.put(b.bytes, BIN + b.id);
     const sinBytes = <B extends Binario>({ bytes: _, ...resto }: B) => resto;
-    s.put({ doc: c.doc, archivos: c.archivos.map(sinBytes), recursos: c.recursos.map(sinBytes), fecha: c.fecha }, clave(id));
+    s.put({ doc: c.doc, archivos: c.archivos.map(sinBytes), recursos: c.recursos.map(sinBytes), fecha: c.fecha, descargado: c.descargado }, clave(id));
   };
 })).then(() => true, () => false);
 
@@ -69,13 +80,15 @@ export async function listarCopias(): Promise<ResumenCopia[]> {
     const lista: ResumenCopia[] = [], r = s.openCursor(); listo(lista);
     r.onsuccess = () => {
       const c = r.result; if (!c) return; const k = String(c.key);
-      if (esCopia(k)) { const v = c.value as Copia; if (v?.doc?.paginas?.length) lista.push({ id: k === ANTIGUA ? ANTIGUA : k.slice(COPIA.length), nombre: v.doc.nombre, paginas: v.doc.paginas.length, fecha: v.fecha }); }
+      if (esCopia(k)) { const v = c.value as Copia; if (v?.doc?.paginas?.length) lista.push({ id: k === ANTIGUA ? ANTIGUA : k.slice(COPIA.length), nombre: v.doc.nombre, paginas: v.doc.paginas.length, fecha: v.fecha, descargado: v.descargado }); }
       c.continue();
     };
   }).catch(() => []) ?? [];
   let abiertas = new Set<string>();
   try { abiertas = new Set((await navigator.locks.query()).held?.map(l => l.name ?? '')); } catch { /* sin candados: se listan todas */ }
-  return todas.filter(c => !abiertas.has(CANDADO + c.id)).sort((a, b) => b.fecha - a.fecha);
+  const cerradas = todas.filter(c => !abiertas.has(CANDADO + c.id)), vencida = (c: ResumenCopia) => !!c.descargado && Date.now() - c.fecha > UN_DIA;
+  cerradas.filter(vencida).forEach(c => borrarCopia(c.id));
+  return cerradas.filter(c => !vencida(c)).sort((a, b) => b.fecha - a.fecha);
 }
 
 export const leerCopia = (id: string): Promise<Copia | undefined> => tx<Copia>('readonly', (s, listo) => {

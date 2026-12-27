@@ -37,12 +37,19 @@ export class ErrorGuardar extends Error {}
 type Descargas = { save(p: { filename: string; data: Blob }): Promise<unknown> };
 const descargas: Promise<Descargas | null> | null = EN_CLAUDE ? Promise.resolve((window as any).claude?.use('downloads') ?? null).catch(() => null) : null;
 
+/** descarga: el navegador la recibió, pero no dice si terminó o si la persona la canceló. nombre: el que se eligió al guardar. */
+export interface Entregado { nombre: string; descarga: boolean }
+/** Lo que se dice al terminar, sin asegurar que una descarga terminó. */
+export const textoEntrega = (e: Entregado, guardado: string) => (e.descarga ? `Descarga iniciada: «${e.nombre}».` : guardado);
+/** «informe.pdf» → «informe-editado.pdf», sin repetir «-editado» al volver a guardar lo que ya lo lleva. */
+export const nombreEditado = (nombre: string) => (nombre || 'documento.pdf').replace(/(?:(?:-editado)+(?:\s*\(\d+\))?)?(?:\.pdf)?$/i, '-editado.pdf');
+
 /** Entrega un archivo. Devuelve false si la persona cancela. */
-export async function guardarArchivo(blob: Blob, nombre: string): Promise<boolean> {
+export async function guardarArchivo(blob: Blob, nombre: string): Promise<Entregado | false> {
   if (descargas) {
     const d = await Promise.race([descargas, new Promise<null>(r => setTimeout(() => r(null), 15000))]);
     if (!d) throw new ErrorGuardar('Claude no permite guardar archivos en esta vista. Ábrelo en claude.ai con tu cuenta o usa el editor en velezdevilla.com/pdf.');
-    try { await d.save({ filename: nombre, data: blob }); return true; }
+    try { await d.save({ filename: nombre, data: blob }); return { nombre, descarga: false }; }
     catch (e: any) {
       if (e?.code === 'declined') return false;
       throw new ErrorGuardar(e?.code === 'rate_limited' ? 'Ya hay una descarga esperando tu confirmación. Respóndela y vuelve a intentarlo.' : e?.code === 'too_large' ? 'El archivo es demasiado grande para guardarlo desde Claude. Usa «Comprimir».' : 'Claude no pudo guardar el archivo. Prueba otra vez o usa el editor en velezdevilla.com/pdf.');
@@ -52,10 +59,10 @@ export async function guardarArchivo(blob: Blob, nombre: string): Promise<boolea
   if (w.showSaveFilePicker) {
     try {
       const h = await w.showSaveFilePicker({ suggestedName: nombre, types: [{ description: ext === '.pdf' ? 'Documento PDF' : 'Archivo', accept: { [blob.type]: [ext] } }] });
-      const s = await h.createWritable(); await s.write(blob); await s.close(); return true;
+      const s = await h.createWritable(); await s.write(blob); await s.close(); return { nombre: h.name || nombre, descarga: false };
     } catch (e: any) { if (e?.name === 'AbortError') return false; /* sin permiso para el selector: descarga normal */ }
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre;
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-  return true;
+  return { nombre, descarga: true };
 }

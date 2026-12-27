@@ -27,6 +27,9 @@ export type Accion =
 const LIMITE = 100;
 
 export const docVacio = (): Documento => ({ nombre: '', paginas: [], objetos: [], quitar: [], formulario: {} });
+/** ¿Lo único distinto es un texto que se acaba de abrir para editar (o uno nuevo, todavía vacío)? */
+export const soloAbierto = (base: Documento, d: Documento, id: string) =>
+  d.paginas === base.paginas && d.formulario === base.formulario && d.objetos.length === base.objetos.length + 1 && d.objetos.at(-1)!.id === id && base.objetos.every((o, i) => o === d.objetos[i]);
 export const estadoInicial = (): Estado => ({ doc: docVacio(), pasado: [], futuro: [], version: 0, base: null });
 
 function conHistorial(e: Estado, doc: Documento): Estado {

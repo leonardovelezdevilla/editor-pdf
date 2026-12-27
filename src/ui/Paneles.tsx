@@ -39,7 +39,7 @@ export function Cabecera() {
     <header className="cabecera">
       <div className="logo" aria-hidden="true"><b>PDF</b><span>Editor</span></div>
       <button className="btn btn-borde" onClick={() => ed.elegirArchivos(false)} title="Abrir (Ctrl+O)"><Icono n="abrir" /><span className="etq">Abrir</span></button>
-      {hay && <div className={`archivo${ed.guardado ? "" : " pendiente"}`}><strong title={ed.doc.nombre}>{ed.doc.nombre || 'Documento'}</strong><small>{!ed.guardado ? "Cambios sin guardar" : ed.estado.pasado.length ? "Todo guardado" : "Sin cambios"}</small></div>}
+      {hay && <div className={`archivo${ed.guardado ? "" : " pendiente"}`}><strong title={ed.doc.nombre}>{ed.doc.nombre || 'Documento'}</strong><small>{!ed.guardado ? "Cambios sin guardar" : ed.descargado ? "Descarga iniciada" : ed.estado.pasado.length ? "Todo guardado" : "Sin cambios"}</small></div>}
       <span className="sep" />
       <div className="grupo">
         <button className="btn btn-icono" onClick={() => ed.despachar({ t: 'deshacer' })} disabled={!ed.estado.pasado.length && !ed.estado.base} title="Deshacer (Ctrl+Z)" aria-label="Deshacer"><Icono n="deshacer" /></button>
@@ -65,7 +65,7 @@ export function Cabecera() {
       <button className="btn btn-icono secundario" onClick={cambiarTema} aria-label={tema === 'oscuro' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'} title="Modo claro u oscuro"><Icono n={tema === 'oscuro' ? 'sol' : 'luna'} /></button>
       <button className="btn btn-icono secundario" onClick={() => ed.setDialogo({ tipo: 'ayuda' })} aria-label="Ayuda y atajos" title="Ayuda"><Icono n="info" /></button>
       <span className="sep" />
-      <button className={`btn btn-primario guardar${ed.guardado ? '' : ' pendiente'}`} disabled={!hay} onClick={() => ed.guardarPdf()} title={ed.guardado ? 'Guardar PDF (Ctrl+S)' : 'Guardar PDF (Ctrl+S). Hay cambios sin guardar'}><Icono n="descargar" /><span>Guardar<span className="etq"> PDF</span></span></button>
+      <button className={`btn btn-primario guardar${ed.guardado ? '' : ' pendiente'}`} disabled={!hay} onClick={() => ed.guardarPdf()} title={ed.guardado ? 'Guardar PDF (Ctrl+S)' : 'Guardar PDF (Ctrl+S). Hay cambios sin guardar'}><Icono n="descargar" /><span>Guardar<span className="etq"> PDF</span></span>{hay && !ed.guardado && <small className="falta">Sin guardar</small>}</button>
     </header>
   );
 }
@@ -488,7 +488,7 @@ export function Lienzo() {
   const soltar = (e: React.DragEvent) => {
     e.preventDefault(); setEncima(false);
     const fs = [...e.dataTransfer.files]; if (!fs.length) return;
-    if (!ed.doc.paginas.length || fs.some(f => /pdf$/i.test(f.type || f.name))) { ed.abrirArchivos(fs, ed.doc.paginas.length > 0); return; }
+    if (!ed.doc.paginas.length || fs.some(f => /pdf$/i.test(f.type || f.name))) { ed.recibir(fs); return; }
     fs.filter(f => f.type.startsWith('image/')).forEach(f => ed.insertarImagen(f));
   };
   const aMano = () => { destino.n = null; };
@@ -527,8 +527,8 @@ function Inicio() {
   return (
     <section className="inicio" aria-labelledby="titulo-inicio">
       {ed.copias.length > 0 && <div className="recuperar" role="group" aria-label="Trabajos sin guardar">
-        <strong>{ed.copias.length > 1 ? 'Tienes trabajos sin guardar' : 'Tienes un trabajo sin guardar'}</strong>
-        {ed.copias.map(c => <div key={c.id} className="copia"><span><b>{c.nombre || 'Documento'}</b><small>{c.paginas} página{c.paginas > 1 ? 's' : ''} · {new Date(c.fecha).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })}</small></span>
+        <strong>{ed.copias.every(c => c.descargado) ? 'Quedó una copia de lo que descargaste' : ed.copias.length > 1 ? 'Tienes trabajos sin guardar' : 'Tienes un trabajo sin guardar'}</strong>
+        {ed.copias.map(c => <div key={c.id} className="copia"><span><b>{c.nombre || 'Documento'}</b><small>{c.descargado ? 'Ya se descargó · ' : ''}{c.paginas} página{c.paginas > 1 ? 's' : ''} · {new Date(c.fecha).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })}</small></span>
           <button className="btn btn-primario" onClick={() => ed.recuperar(c.id)}>Recuperar</button><button className={`btn${seguro === c.id ? ' peligro' : ''}`} onBlur={() => setSeguro('')} onClick={() => (seguro === c.id ? ed.descartarCopia(c.id) : setSeguro(c.id))}>{seguro === c.id ? 'Sí, borrar' : 'Descartar'}</button></div>)}
       </div>}
       <div className="soltar">

@@ -57,10 +57,11 @@ export async function guardarArchivo(blob: Blob, nombre: string): Promise<Entreg
   }
   const w = window as any, ext = nombre.slice(nombre.lastIndexOf('.'));
   if (w.showSaveFilePicker) {
+    const inicio = performance.now();
     try {
       const h = await w.showSaveFilePicker({ suggestedName: nombre, types: [{ description: ext === '.pdf' ? 'Documento PDF' : 'Archivo', accept: { [blob.type]: [ext] } }] });
       const s = await h.createWritable(); await s.write(blob); await s.close(); return { nombre: h.name || nombre, descarga: false };
-    } catch (e: any) { if (e?.name === 'AbortError') return false; /* sin permiso para el selector: descarga normal */ }
+    } catch (e: any) { if (e?.name === 'AbortError' && performance.now() - inicio > 300) return false; /* sin permiso para el selector, o se cerró solo antes de poder verse: descarga normal */ }
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre;
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);

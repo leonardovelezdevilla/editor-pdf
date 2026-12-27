@@ -20,7 +20,11 @@ test('una descarga no se da por guardada', async () => {
 test('con selector: el nombre es el que se eligió, y cancelar no guarda ni descarga', async () => {
   const w = { write: vi.fn(), close: vi.fn() }; navegador(async () => ({ name: 'contrato.pdf', createWritable: async () => w }));
   expect(await guardarArchivo(blob, 'a-editado.pdf')).toEqual({ nombre: 'contrato.pdf', descarga: false }); expect(w.close).toHaveBeenCalled();
-  const clic = navegador(async () => { throw Object.assign(new Error(), { name: 'AbortError' }); }); expect(await guardarArchivo(blob, 'a.pdf')).toBe(false); expect(clic).not.toHaveBeenCalled();
+  const clic = navegador(async () => { for (const t = performance.now(); performance.now() - t < 320;); throw Object.assign(new Error(), { name: 'AbortError' }); }); expect(await guardarArchivo(blob, 'a.pdf')).toBe(false); expect(clic).not.toHaveBeenCalled();
+});
+test('si el selector se cierra solo, sin llegar a verse, se descarga', async () => {
+  const clic = navegador(async () => { throw Object.assign(new Error(), { name: 'AbortError' }); });
+  expect(await guardarArchivo(blob, 'a.pdf')).toEqual({ nombre: 'a.pdf', descarga: true }); expect(clic).toHaveBeenCalledOnce();
 });
 test.each([['informe.pdf', 'informe-editado.pdf'], ['informe-editado.pdf', 'informe-editado.pdf'], ['informe-editado-editado.PDF', 'informe-editado.pdf'], ['informe-editado (1).pdf', 'informe-editado.pdf'], ['informe (1).pdf', 'informe (1)-editado.pdf'], ['sin extension', 'sin extension-editado.pdf'], ['', 'documento-editado.pdf']])('nombre: «%s» → «%s»', (a, b) => expect(nombreEditado(a)).toBe(b));
 

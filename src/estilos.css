@@ -189,7 +189,7 @@ h1, h2, h3 { text-wrap: balance; }
 .props > * { flex: none; }
 .props h2 { font-size: 15px; margin: 0; font-weight: 650; }
 .ayuda { margin: 0; color: var(--text-2); font-size: 13px; }
-.campo { display: grid; gap: 6px; min-width: 0; }
+.campo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
 .campo > span { font-size: 12px; font-weight: 600; color: var(--text-2); }
 .fila { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
 .fila.apretada { gap: 4px; }
@@ -227,8 +227,8 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 .segmentado button[aria-checked="true"], .segmentado button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .acciones { display: grid; gap: 6px; }
 .fila-giro { display: flex; gap: 6px; }
-.fila-giro input { flex: 1; min-width: 0; }
-.alinear { display: grid; grid-template-columns: repeat(6, 1fr); border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
+.fila-giro input { flex: 1; min-width: 0; width: 0; }
+.alinear { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--r-sm); overflow: hidden; }
 .alinear button { display: grid; place-items: center; min-height: 36px; padding: 0; border: 0; background: var(--surface); cursor: pointer; }
 .alinear button + button { border-left: 1px solid var(--line); }
 .alinear button:hover { background: var(--surface-3); }
@@ -249,6 +249,7 @@ input[type=range] { accent-color: var(--accent); width: 100%; }
 .menu button:disabled { opacity: .45; cursor: default; }
 .menu .peligro { color: var(--danger); }
 .props > .btn, .acciones .btn:not(.btn-icono) { justify-content: flex-start; }
+.props .btn:not(.btn-icono) { white-space: normal; text-align: left; min-width: 0; }
 .estado-motor { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--text-2); margin: 0; }
 .estado-motor.error { color: var(--danger); }
 .atajos { margin-top: auto; border-top: 1px solid var(--line); padding-top: 12px; font-size: 12px; color: var(--text-2); display: grid; gap: 4px; }

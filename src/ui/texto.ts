@@ -1,6 +1,6 @@
 /* Tipografía del editor: misma fuente y mismas medidas que se usarán en el PDF. */
 import type { EstiloTexto, ObjTexto } from '../core/tipos';
-import { ajustarLineas, BASE, INTERLINEA, interlinea, repartirTexto } from '../core/exportar';
+import { ajustarLineas, BASE, INTERLINEA, interlinea, repartirTexto } from '../core/comun';
 import { familiaCss, defFuente } from '../core/fuentes';
 
 export const nombreFuente = (id: string) => { const d = defFuente(id); return d.como ? `${d.nombre} (como ${d.como})` : d.nombre; };

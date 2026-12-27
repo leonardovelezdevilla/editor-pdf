@@ -8,7 +8,7 @@ import { Icono } from './Icono';
 import { Colores } from './Paneles';
 import { ErrorImagen, canvasARecurso, importarImagen } from '../core/recursos';
 import { cifrar } from '../core/motor';
-import { exportarDocumento, ErrorExportar } from '../core/exportar';
+import { exportarDocumento, ErrorExportar } from '../core/comun';
 import { EN_CLAUDE, ErrorGuardar, guardarAjuste, guardarArchivo, leerAjuste, textoEntrega } from '../core/entorno';
 import { crearZip } from '../core/zip';
 import { abrirPdf, renderizar, olvidarArchivo } from '../core/pdf';

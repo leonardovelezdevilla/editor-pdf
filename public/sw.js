@@ -10,6 +10,12 @@ self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Pr
       for (const r of await c.keys()) { const n = new URL(r.url).pathname.split('/assets/')[1]; if (n && !VIGENTES.includes(n)) await c.delete(r); }
     }).then(() => self.clients.claim())); });
 
+/* La página avisa qué archivos bajó antes de que este service worker la atendiera. */
+self.addEventListener('message', e => {
+  const urls = (e.data && e.data.guardar) || []; if (!Array.isArray(urls) || !urls.length) return;
+  e.waitUntil(caches.open(CACHE).then(async c => { for (const u of urls) try { if (new URL(u).origin === location.origin && !(await c.match(u))) await c.add(u); } catch { /* sin red: la próxima vez */ } }));
+});
+
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;

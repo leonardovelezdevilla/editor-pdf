@@ -9,9 +9,9 @@ import { altoTexto } from './texto';
 import { reemplazarEnBloque } from './bloque';
 import { bloquesVivos, lineasProtegidas } from '../core/bloques';
 import { aplanar, comprimir } from '../core/motor';
-import { exportarDocumento, ErrorExportar } from '../core/exportar';
+import { exportarDocumento, ErrorExportar } from '../core/comun';
 import { ErrorGuardar, guardarArchivo, textoEntrega } from '../core/entorno';
-import { Cancelado, paginasSinTexto, reconocer, type Avance } from '../core/ocr';
+import { Cancelado, paginasSinTexto, type Avance } from '../core/sin-texto';
 import { aExcel } from '../core/excel';
 import { crearZip } from '../core/zip';
 import { normalizar, paginaPdf, renderizar } from '../core/pdf';
@@ -148,7 +148,7 @@ export function OcrDialogo() {
   const empezar = async () => {
     setError(''); const c = control.current = new AbortController();
     try {
-      const { doc, palabras } = await reconocer(ed.terminarEdicion().doc, cuales!, setAv, c.signal);
+      const { doc, palabras } = await (await import('../core/ocr')).reconocer(ed.terminarEdicion().doc, cuales!, setAv, c.signal);
       if (!palabras) { setError('No se encontró texto legible en estas páginas.'); setAv(null); return; }
       ed.despachar({ t: 'documento', doc }); ed.setDialogo(null);
       ed.avisarDeshacer(`Texto reconocido en ${n} página${n > 1 ? 's' : ''}. Ya se puede buscar, copiar y corregir. Revísalo: puede haber letras confundidas.`);
@@ -194,6 +194,7 @@ export function ExcelDialogo() {
 export function ReemplazarDialogo() {
   const ed = useEditor();
   const [q, setQ] = useState(''), [por, setPor] = useState(''), [exacto, setExacto] = useState(false), [entera, setEntera] = useState(false), [n, setN] = useState<number | null>(null), [protegidas, setProtegidas] = useState(0), [parecido, setParecido] = useState(false), [va, setVa] = useState(false);
+  const parar = useRef(false); useEffect(() => { parar.current = false; return () => { parar.current = true; }; }, []); // cancelar a media tarea no cambia nada
   const patron = (t: string) => patronBusqueda(t, exacto, entera);
   const vivosDe = async (p: Pagina) => bloquesVivos(await bloquesDe(p), ed.doc.quitar.filter(z => z.pagina === p.id));
   useEffect(() => {
@@ -212,6 +213,7 @@ export function ReemplazarDialogo() {
     setVa(true); let simples = 0; const re = patron(q), cambiados: Obj[] = [], nuevos: Obj[] = [], quitar: Quitar[] = [];
     for (const o of ed.doc.objetos) if (o.tipo === 'texto' && !bajoZona(o, ed.doc.quitar) && o.texto.search(re) >= 0) { const x: ObjTexto = { ...o, texto: o.texto.replace(re, () => por) }; cambiados.push({ ...x, ...conTam(o, o.w, altoTexto(x)) }); }
     for (const p of ed.doc.paginas) {
+      if (parar.current) return;
       const bs = (await vivosDe(p)).filter(b => b.texto.search(re) >= 0); if (!bs.length) continue;
       const c = await lienzoDe(p);
       for (const b of bs) {
@@ -220,6 +222,7 @@ export function ReemplazarDialogo() {
         nuevos.push(...r.objs); quitar.push(...r.zonas); if (r.simple) simples++;
       }
     }
+    if (parar.current) return;
     ed.despachar({ t: 'reemplazar', cambiados, nuevos, quitar }); ed.setDialogo(null);
     ed.avisarDeshacer(`${n} cambio${n === 1 ? '' : 's'} hecho${n === 1 ? '' : 's'}. ${simples ? `En ${simples} párrafo${simples === 1 ? '' : 's'} con letras mezcladas (negrita, cursiva…) quedó una sola: revísalo${simples === 1 ? '' : 's'}.` : 'Revisa cómo quedó.'}`);
   };

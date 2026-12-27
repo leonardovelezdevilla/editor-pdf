@@ -2,7 +2,7 @@
 import { aVista, deMarco } from '../core/pdf';
 import { franja, parteDe, type BloqueTexto } from '../core/bloques';
 import { nuevoId, type EstiloTexto, type ObjTexto, type Quitar } from '../core/tipos';
-import { interlinea } from '../core/exportar';
+import { interlinea } from '../core/comun';
 import { altoTexto, anchoTexto, baseLinea } from './texto';
 
 /** en: inicio en el marco del texto, si se coloca corrido respecto al original. */

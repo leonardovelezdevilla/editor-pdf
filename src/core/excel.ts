@@ -2,7 +2,7 @@
 import { Util } from 'pdfjs-dist';
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 import { abrirPdf, aMarco, olvidarArchivo, paginaPdf } from './pdf';
-import { claveCampo, exportarDocumento, interlinea } from './exportar';
+import { claveCampo, exportarDocumento, interlinea } from './comun';
 import { camposDe } from '../ui/Formulario';
 import { crearZip } from './zip';
 import type { Documento } from './tipos';

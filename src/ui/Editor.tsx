@@ -5,7 +5,7 @@ import { reductor, estadoInicial, docVacio, soloAbierto, type Accion, type Estad
 import { conPaginas, ESTILO_TEXTO, nuevoId, type Corte, type Documento, type EstiloTexto, type Herramienta, type Obj, type Pagina, type Rect } from '../core/tipos';
 import { abrirPdf, archivo, buscarEnPagina, ErrorContrasena, normalizar, olvidarArchivo, tieneFirmaDigital, paginaPdf, todosLosArchivos } from '../core/pdf';
 import { ErrorImagen, guardarRecurso, importarImagen, quitarRecursos, recurso, todosLosRecursos } from '../core/recursos';
-import { ErrorExportar, exportarDocumento } from '../core/exportar';
+import { ErrorExportar, exportarDocumento } from '../core/comun';
 import { guardarCopia, leerCopia, listarCopias, borrarCopia, copiaOcupada, ocuparCopia, enUso, sinCopia, type ResumenCopia } from '../core/autoguardado';
 import { descifrar, iniciarMotor } from '../core/motor';
 import { altoTexto, trozosDeTexto } from './texto';

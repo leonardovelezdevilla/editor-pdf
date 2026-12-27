@@ -14,6 +14,8 @@ import { aplanar, borrarZonas, leerZonas, redactarArchivo, estadoMotor, iniciarM
 import fontkit from '@pdf-lib/fontkit';
 import { ALFABETOS, bytesRespaldo, defFuente, bytesFuente, cargarFuente, familiaCss, type Variante } from './fuentes';
 
+import { BASE, claveCampo, ErrorExportar, INTERLINEA, interlinea, partirLineas, zonaParaTapar } from './comun';
+
 export interface Resultado { bytes: Uint8Array; avisos: string[] }
 
 /* ---------- Geometría: espacio de vista -> espacio PDF ---------- */
@@ -39,11 +41,6 @@ const NOMBRES: Record<string, StandardFonts> = {
   'serif00': StandardFonts.TimesRoman, 'serif10': StandardFonts.TimesRomanBold, 'serif01': StandardFonts.TimesRomanItalic, 'serif11': StandardFonts.TimesRomanBoldItalic,
   'mono00': StandardFonts.Courier, 'mono10': StandardFonts.CourierBold, 'mono01': StandardFonts.CourierOblique, 'mono11': StandardFonts.CourierBoldOblique
 };
-/* Posición de la línea base dentro de una línea de alto 1.2 (igual que el CSS del editor). */
-export const BASE: Record<string, number> = { sans: 0.947, serif: 0.9375, mono: 0.867 };
-export const INTERLINEA = 1.2;
-export const interlinea = (e: EstiloTexto) => e.interlinea ?? INTERLINEA;
-
 interface FuentePdf { f: PDFFont; base: number }
 const RESPALDO: Record<string, string> = { 'Sin serifa': 'sans', 'Con serifa': 'serif', Monoespaciada: 'mono', Manuscrita: 'sans' };
 async function fuente(doc: PDFDocument, cache: Map<string, FuentePdf>, e: EstiloTexto, avisos: Set<string>): Promise<FuentePdf> {
@@ -124,31 +121,6 @@ async function componer(doc: PDFDocument, cache: Map<string, FuentePdf>, e: Esti
   };
 }
 
-export const ajustarLineas = (texto: string, medir: (s: string) => number, ancho: number): string[] => partirLineas(texto, medir, ancho).map(l => l.t);
-/** Reparte un texto largo en trozos que caben en un alto dado, sin cortar líneas ni perder nada. */
-export function repartirTexto(texto: string, medir: (s: string) => number, ancho: number, lineas: number): string[] {
-  const ls = partirLineas(texto, medir, ancho), r: string[] = [];
-  for (let i = 0; i < ls.length; i += lineas) r.push(ls.slice(i, i + lineas).map((l, k, t) => l.t + (k === t.length - 1 ? '' : l.sigue ? ' ' : '\n')).join(''));
-  return r;
-}
-/** Una palabra mucho más ancha que el cuadro (un enlace largo), en trozos que caben. */
-export function cortarPalabra(p: string, medir: (s: string) => number, ancho: number): string[] {
-  const r: string[] = []; let t = ''; for (const c of p) { if (t && medir(t + c) > ancho) { r.push(t); t = ''; } t += c; } return [...r, t];
-}
-/** sigue: la línea se cortó por falta de sitio (solo esas se justifican). */
-function partirLineas(texto: string, medir: (s: string) => number, ancho: number): { t: string; sigue: boolean }[] {
-  const out: { t: string; sigue: boolean }[] = [];
-  for (const parrafo of texto.split('\n')) {
-    const palabras = parrafo.split(/(\s+)/).flatMap(p => (p.length > 20 && medir(p) > ancho * 1.3 ? cortarPalabra(p, medir, ancho) : [p])); let linea = '';
-    for (const p of palabras) {
-      const prueba = linea + p;
-      if (linea && medir(prueba.trimEnd()) > ancho + 0.5 && p.trim()) { out.push({ t: linea.trimEnd(), sigue: true }); linea = p.trimStart(); }
-      else linea = prueba;
-    }
-    out.push({ t: linea.trimEnd(), sigue: false });
-  }
-  return out;
-}
 
 async function dibujarTexto(doc: PDFDocument, pag: PDFPage, c: Caja, o: ObjTexto, cache: Map<string, FuentePdf>, avisos: Set<string>) {
   const t = await componer(doc, cache, o.estilo, o.texto, avisos), tam = o.estilo.tam;
@@ -248,7 +220,6 @@ async function dibujarObjeto(doc: PDFDocument, pag: PDFPage, c: Caja, o: Obj, ca
   }
 }
 
-export class ErrorExportar extends Error {}
 
 /* ---------- Formularios ---------- */
 /* En una lista, cada opción puede tener un valor interno («MX») y un texto visible («México»).
@@ -266,8 +237,6 @@ function elegirOpcion(form: PDFForm, c: PDFDropdown | PDFOptionList, valor: stri
   if (c instanceof PDFOptionList) campo.dict.set(PDFName.of('I'), form.doc.context.obj([i])); else campo.dict.delete(PDFName.of('I'));
   form.markFieldAsClean(c.ref); // que no se vuelva a dibujar con el valor interno
 }
-/* Clave de un campo: archivo y nombre, porque dos PDF unidos pueden tener campos que se llaman igual. */
-export const claveCampo = (archivoId: string, nombre: string) => `${archivoId}\u0001${nombre}`;
 async function rellenar(pdf: PDFDocument, archivoId: string, valores: Record<string, string | boolean>, avisos: Set<string>) {
   const mios = Object.entries(valores).flatMap(([k, v]) => { const i = k.indexOf('\u0001'); return i < 0 ? [[k, v] as const] : k.slice(0, i) === archivoId ? [[k.slice(i + 1), v] as const] : []; });
   if (!mios.length) return;
@@ -516,16 +485,7 @@ function cajaDe(pg: PDFPage, p: Pagina): Caja {
   return { ...c, r: p.origen.tipo === 'pdf' ? p.rotPropia : 0 };
 }
 
-/* Sin motor, lo quitado se tapa. Las zonas de texto son finas (para que el borrado real no toque las líneas vecinas);
-   para taparlo hay que cubrir la línea completa, con acentos y colas de letras. */
-export function zonaParaTapar(q: Pick<Quitar, 'x' | 'y' | 'w' | 'h' | 'que' | 'girado' | 'linea'>) {
-  if (q.linea) return q.linea;
-  if (q.que !== 'texto' || q.girado) return { x: q.x, y: q.y, w: q.w, h: q.h };
-  const lh = q.h / 0.6, ly = q.y - lh * 0.2;
-  return { x: q.x - 1, y: ly - lh * 0.12, w: q.w + 2, h: lh * 1.22 };
-}
 function taparCon(q: Quitar): Obj {
   return { id: q.id + 't', tipo: 'tapar', pagina: q.pagina, ...zonaParaTapar(q), color: q.que === 'todo' ? '#000000' : '#ffffff' };
 }
 
-export { PDFName };

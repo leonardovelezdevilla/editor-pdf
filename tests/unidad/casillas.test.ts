@@ -4,7 +4,8 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { abrir, archivos, doc, flujo, pag, pdf, poner } from './ayuda';
 vi.mock('../../src/core/pdf', () => ({ archivo: (id: string) => archivos.get(id) }));
 vi.mock('../../src/core/motor', () => import('./motor'));
-const { exportarDocumento, claveCampo } = await import('../../src/core/exportar');
+const { exportarDocumento } = await import('../../src/core/exportar');
+const { claveCampo } = await import('../../src/core/comun');
 
 const hex = (s: string) => `<FEFF${[...s].map(c => c.charCodeAt(0).toString(16).padStart(4, '0')).join('')}>`, RADIO = 49152;
 const campo = (ff: number, opt: string[] | null, estados: string[], v = 'Off') => pdf(['<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[4 0 R]/DA(/Helv 0 Tf 0 g)/DR<</Font<</Helv 7 0 R>>>>>>>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',

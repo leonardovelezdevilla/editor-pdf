@@ -1,7 +1,7 @@
 /* Campos de formulario del PDF (AcroForm) rellenables directamente sobre la página. */
 import { useEffect, useState } from 'react';
 import { paginaPdf } from '../core/pdf';
-import { claveCampo } from '../core/exportar';
+import { claveCampo } from '../core/comun';
 import type { Pagina } from '../core/tipos';
 import { useEditorVivo } from './Editor';
 

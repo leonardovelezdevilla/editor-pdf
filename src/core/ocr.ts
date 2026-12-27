@@ -4,9 +4,10 @@ import { PDFDocument, PDFName, StandardFonts, PDFOperator, PDFNumber, PDFHexStri
 import type { Worker } from 'tesseract.js';
 import type { Documento, Pagina } from './tipos';
 import { abrirPdf, archivo, paginaPdf, renderizar } from './pdf';
+import { Cancelado, type Avance } from './sin-texto';
 import { recurso } from './recursos';
 import { aislar } from './ensamblar';
-import { claveCampo } from './exportar';
+import { claveCampo } from './comun';
 import { EN_CLAUDE, traerRecurso } from './entorno';
 
 const BASE = new URL('./ocr', document.baseURI).href;
@@ -15,22 +16,6 @@ const dejarIdioma = (bytes: Uint8Array) => new Promise<void>((ok, mal) => {
   const r = indexedDB.open('keyval-store'); r.onupgradeneeded = () => r.result.createObjectStore('keyval'); r.onerror = () => mal(r.error);
   r.onsuccess = () => { const t = r.result.transaction('keyval', 'readwrite'); t.objectStore('keyval').put(bytes, './spa.traineddata'); t.oncomplete = () => { r.result.close(); ok(); }; t.onerror = t.onabort = () => mal(t.error); };
 });
-export class Cancelado extends Error {}
-export interface Avance { hechas: number; total: number; parte: number; preparando: boolean }
-
-/** Páginas que no tienen texto propio (escaneos y fotos). */
-export async function paginasSinTexto(paginas: Pagina[]): Promise<Pagina[]> {
-  const r: Pagina[] = [];
-  for (const p of paginas) {
-    if (p.origen.tipo === 'imagen') r.push(p);
-    else if (p.origen.tipo === 'pdf') try {
-      const pg = await paginaPdf(p.origen.archivo, p.origen.indice), t = (await pg.getTextContent()).items.map(i => ('str' in i ? i.str : '')).join('').replace(/\s/g, '');
-      if (t.length < 8 && (await pg.getOperatorList()).fnArray.length > 0) r.push(p);
-    } catch { /* ilegible */ }
-  }
-  return r;
-}
-
 interface Palabra { t: string; x: number; y: number; ancho: number; tam: number; cos: number; sin: number } // en unidades de la página del PDF
 
 /** Devuelve el documento con las páginas reconocidas (apuntan a archivos nuevos: deshacer vuelve a los de antes). */

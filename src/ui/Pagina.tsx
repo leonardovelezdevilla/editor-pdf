@@ -7,7 +7,7 @@ import { recurso, guardarRecurso } from '../core/recursos';
 import { estadoMotor, alCambiarMotor, imagenesOriginales, vistaPrevia, type ImagenOriginal } from '../core/motor';
 import { nuevoId, type EstiloTexto, type Corte, type Herramienta, type Obj, type ObjTexto, type Pagina, type Quitar, type Rect } from '../core/tipos';
 import { cargarFuente } from '../core/fuentes';
-import { zonaParaTapar } from '../core/exportar';
+import { zonaParaTapar } from '../core/comun';
 import { SELLO, anchoSello, basesSello, objetoRelleno } from '../core/relleno';
 import { AVISO_ZONA, angulo360, bajoZona, cajaDe, conTam, dentroDe, enderezar, esLinea as esUnaLinea, rotar, seGira } from '../core/geometria';
 import { Recorte } from './Recorte';

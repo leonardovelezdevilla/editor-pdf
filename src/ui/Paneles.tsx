@@ -6,7 +6,7 @@ import { ColorLibre, Numero, Rango, flechas } from './controles';
 import { Icono } from './Icono';
 import { PaginaVista, ObjetoVista } from './Pagina';
 import { paginaPdf, renderizar } from '../core/pdf';
-import { zonaParaTapar } from '../core/exportar';
+import { zonaParaTapar } from '../core/comun';
 import { ErrorImagen, recurso, importarImagen } from '../core/recursos';
 import { estadoMotor, alCambiarMotor } from '../core/motor';
 import { SELLOS, cambiosSello, textoFecha, type FormatoFecha, type QueRelleno } from '../core/relleno';

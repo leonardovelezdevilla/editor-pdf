@@ -74,7 +74,7 @@ const limpio = (p, n) => ok(p.errores.length === 0, `${n} sin errores ${p.errore
   await p.click('.herr:has-text("Editar texto")'); await p.waitForSelector('.pagina-marco[data-indice="0"] .img-original', { timeout: 20000 });
   let c = await capa(p);
   await p.mouse.move(c.x + 180, c.y + 202); await p.mouse.down(); await p.mouse.move(c.x + 380, c.y + 202, { steps: 6 }); await p.mouse.up(); await p.waitForTimeout(600);
-  ok(await p.locator('.pagina-marco[data-indice="0"] .img-original').count() === 1, 'el fondo se puede seguir editando');
+  ok(await p.locator('.pagina-marco[data-indice="0"] .img-original').count() === 0, 'el fondo con texto encima queda fijo (no se convierte en foto que tape el texto)');
   await p.keyboard.press('Escape'); await p.click('.herr:has-text("Editar texto")');
   await p.mouse.click(c.x + 150, c.y + 437); ok(await p.locator('.texto-editable').count() === 1, 'el texto sobre un fondo se puede editar'); await p.keyboard.press('Escape');
   for (const i of [1, 2]) {

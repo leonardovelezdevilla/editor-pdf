@@ -109,6 +109,15 @@ export function BarraTexto() {
     return () => { document.removeEventListener('pointerdown', abajo, true); document.removeEventListener('pointerup', arriba); document.removeEventListener('pointercancel', arriba); document.removeEventListener('selectionchange', cambio); document.removeEventListener('scroll', mirar, true); };
   }, []);
   useEffect(() => { const t = requestAnimationFrame(() => mirarRef.current()); return () => cancelAnimationFrame(t); }, [ed.zoom]);
+  // «Editar» desde lo elegido pasa a la herramienta Editar solo mientras se escribe: al terminar se vuelve a Seleccionar,
+  // para poder elegir otro texto con el ratón (con Editar no se puede).
+  const volver = useRef<'esperando' | 'abierto' | null>(null);
+  useEffect(() => {
+    const v = volver.current; if (!v) return;
+    if (ed.herramienta !== 'editar') { volver.current = null; return; } // el usuario eligió otra herramienta
+    if (ed.editando) { volver.current = 'abierto'; return; }
+    if (v === 'abierto') { volver.current = null; ed.setHerramienta('seleccionar'); }
+  }, [ed.editando, ed.herramienta]); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => { const b = barra.current; if (b && pos) b.style.left = `${Math.max(8, Math.min(pos.left, innerWidth - b.offsetWidth - 8))}px`; });
   const soltar = () => { getSelection()?.removeAllRanges(); setPos(null); };
   const marcar = (modo: 'resaltar' | 'subrayar' | 'tachar') => {
@@ -126,7 +135,7 @@ export function BarraTexto() {
   };
   // Abre el párrafo para escribir, con lo elegido ya marcado.
   const editar = () => {
-    const z = zonasElegidas(ed.doc.paginas, ed.zoom)[0], texto = getSelection()!.toString().replace(/\s+/g, ' ').trim(); soltar(); ed.setHerramienta('editar');
+    const z = zonasElegidas(ed.doc.paginas, ed.zoom)[0], texto = getSelection()!.toString().replace(/\s+/g, ' ').trim(); soltar(); ed.setHerramienta('editar'); volver.current = 'esperando'; setTimeout(() => { if (volver.current === 'esperando') volver.current = null; }, 3000); // si no se abrió, sigue en Editar con su aviso
     if (z) window.dispatchEvent(new CustomEvent('editor-editar-en', { detail: { pagina: z.pagina, x: z.r.x + Math.min(z.r.w / 2, 20), y: z.r.y + z.r.h / 2, texto } }));
   };
   return <div ref={barra} className="barra-texto" role="toolbar" aria-label="Texto elegido" style={pos} onMouseDown={e => e.preventDefault()}>

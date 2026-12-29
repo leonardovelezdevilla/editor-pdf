@@ -121,6 +121,9 @@ h1, h2, h3 { text-wrap: balance; }
 .bloque, .img-original { position: absolute; cursor: text; border-radius: 3px; outline: 1px dashed rgba(47, 75, 209, .35); transition: outline-color var(--t-fast), background var(--t-fast); }
 .bloque:hover { outline: 2px solid rgba(47, 75, 209, .8); background: rgba(47, 75, 209, .06); }
 .img-original { cursor: move; outline-color: rgba(29, 116, 68, .45); }
+/* Con «Editar texto», el texto del PDF queda por encima de las fotos ya movidas (si una tapa el texto, el texto se sigue pudiendo editar). */
+.pagina.h-editar .bloque { z-index: 1; }
+.pagina.h-editar .obj-texto { z-index: 2; }
 .img-original:hover { outline: 2px solid rgba(29, 116, 68, .9); background: rgba(29, 116, 68, .08); }
 
 /* Objetos */

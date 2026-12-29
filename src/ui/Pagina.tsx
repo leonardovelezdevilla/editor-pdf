@@ -594,7 +594,11 @@ export const PaginaVista = memo(function PaginaVista({ p, indice, zoom, herramie
   const vivos = useMemo(() => bloquesVivos(bloques, zonas), [bloques, zonas]); alrededor.current = { vivos, objetos };
   const enfocar = useCallback((id: string) => { if (!ed.seleccion.includes(id)) ed.seleccionar([id]); }, [ed]);
   const bloquesVisibles = modoEditar || cuentagotas ? vivos : [];
-  const imgsVisibles = modoEditar ? imgs.filter(im => !zonas.some(z => quitaImagen(im, z))).sort((a, b) => b.w * b.h - a.w * a.h) : [];
+  // Una imagen que ocupa casi toda la página, o que tiene texto encima, es el fondo (membrete, escaneo): con un clic
+  // se convertiría en una foto del tamaño de la hoja que tapa todo el texto, así que no se ofrece para mover.
+  const esFondo = (im: ImagenOriginal) => { const a = im.w * im.h, pag = p.ancho * p.alto; if (a >= pag * 0.6) return true;
+    return a >= pag * 0.2 && bloques.filter(b => { const cx = b.x + b.w / 2, cy = b.y + b.h / 2; return cx > im.x && cx < im.x + im.w && cy > im.y && cy < im.y + im.h; }).length >= 2; };
+  const imgsVisibles = modoEditar ? imgs.filter(im => !esFondo(im) && !zonas.some(z => quitaImagen(im, z))).sort((a, b) => b.w * b.h - a.w * a.h) : [];
   const resultados = busqueda?.lista.map((r, i) => ({ ...r, i })).filter(r => r.pagina === p.id) ?? [];
 
   return (

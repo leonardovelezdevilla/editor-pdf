@@ -1,0 +1,2 @@
+{ "name": "Editor PDF", "short_name": "Editor PDF", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#e9ecf1", "theme_color": "#2f4bd1", "lang": "es",
+  "icons": [{ "src": "icono.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }] }
